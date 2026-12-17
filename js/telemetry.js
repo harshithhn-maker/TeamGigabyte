@@ -35,6 +35,14 @@
       }
 
       if (this.isHttpOrigin() && typeof EventSource !== 'undefined') {
+        const closeSse = () => {
+          if (this.eventSource) {
+            this.eventSource.close();
+            this.eventSource = null;
+          }
+        };
+        global.addEventListener('beforeunload', closeSse);
+        global.addEventListener('pagehide', closeSse);
         this.startSse();
       } else {
         this.startLocalFallback();
@@ -59,7 +67,18 @@
       const es = new EventSource('/api/stream');
       this.eventSource = es;
 
+      const connectGuard = setTimeout(() => {
+        if (this.mode !== 'sse') {
+          if (this.eventSource) {
+            this.eventSource.close();
+            this.eventSource = null;
+          }
+          this.startLocalFallback();
+        }
+      }, 2500);
+
       const handlePayload = (rawEvent) => {
+        clearTimeout(connectGuard);
         try {
           const payload = JSON.parse(rawEvent.data);
           if (payload.snapshot) {
@@ -77,12 +96,14 @@
       };
 
       es.addEventListener('open', () => {
+        clearTimeout(connectGuard);
         this.setMode('sse');
       });
       es.addEventListener('snapshot', handlePayload);
       es.addEventListener('tick', handlePayload);
 
       es.onerror = () => {
+        clearTimeout(connectGuard);
         // Always close broken EventSource and switch cleanly to local fallback
         if (this.eventSource) {
           this.eventSource.close();

@@ -172,12 +172,18 @@ function createTelemetryServer(options = {}) {
     }
 
     if (req.method === 'GET' && urlPath === '/api/stream') {
+      if (req.socket && typeof req.socket.setNoDelay === 'function') {
+        req.socket.setNoDelay(true);
+      }
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
         Connection: 'keep-alive',
         'X-Accel-Buffering': 'no'
       });
+      if (typeof res.flushHeaders === 'function') {
+        res.flushHeaders();
+      }
       res.write(`event: snapshot\ndata: ${JSON.stringify({ snapshot: AppState.getSnapshot() })}\n\n`);
       sseClients.add(res);
       req.on('close', () => {

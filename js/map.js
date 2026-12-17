@@ -421,9 +421,21 @@
 
   DM.Map = {
     mode: initialMode,
+    userSelectedSvg: false,
     onOpenTracking: null,
 
+    onLeafletReady() {
+      if (!this.userSelectedSvg && (DM.MAP_CONFIG?.defaultMode || 'geo') === 'geo') {
+        this.setMode('geo');
+      }
+    },
+
     setMode(nextMode) {
+      if (nextMode === 'svg') {
+        this.userSelectedSvg = true;
+      } else if (nextMode === 'geo') {
+        this.userSelectedSvg = false;
+      }
       if (nextMode === 'geo' && typeof global.L === 'undefined') {
         this.mode = 'svg';
         syncModeUI('svg');

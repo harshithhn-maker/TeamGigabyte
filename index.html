@@ -4,11 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Dunder Mifflin Supply Chain Command Center — CP1: Shipment Tracker</title>
-  <!-- Tailwind CSS -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <!-- Leaflet CSS & JS for OpenStreetMap Live Geo Map (unpkg primary + fallback SVG if offline) -->
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css';" />
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js';"></script>
+  <!-- Tailwind CSS (non-blocking so slow CDN never freezes initial render) -->
+  <script async src="https://cdn.tailwindcss.com"></script>
+  <!-- Leaflet CSS (non-blocking preload) & fallback SVG if offline -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" media="print" onload="this.media='all'" crossorigin="" onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css';this.media='all';" />
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body class="min-h-screen flex flex-col">
@@ -517,5 +516,7 @@
   <script src="js/map.js"></script>
   <script src="js/ui.js"></script>
   <script src="js/main.js"></script>
+  <!-- Load Leaflet asynchronously after initial UI renders so slow/offline CDNs never block page load -->
+  <script async src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" onload="window.DM && window.DM.Map && window.DM.Map.onLeafletReady();" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js';"></script>
 </body>
 </html>
