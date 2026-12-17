@@ -1,0 +1,541 @@
+// ============================================================
+// UI Renderers: KPIs, Order Track, Restock, Logs, Toasts & Drawer
+// ============================================================
+(function (global) {
+  const DM = (global.DM = global.DM || {});
+
+  const LOG_COLORS = {
+    info: 'border-slate-600 bg-slate-900/80 text-slate-300',
+    transit: 'border-blue-500/50 bg-blue-500/10 text-blue-200',
+    delay: 'border-amber-500/50 bg-amber-500/10 text-amber-200',
+    missing: 'border-red-500/60 bg-red-500/15 text-red-200',
+    reroute: 'border-purple-500/50 bg-purple-500/10 text-purple-200',
+    delivered: 'border-green-500/50 bg-green-500/10 text-green-200'
+  };
+
+  const LOG_BADGES = {
+    info: 'SYS',
+    transit: 'TRN',
+    delay: 'DLY',
+    missing: 'ALT',
+    reroute: 'RRT',
+    delivered: 'DLV'
+  };
+
+  const TOAST_BORDERS = {
+    info: 'border-blue-500/60',
+    delay: 'border-amber-500/60',
+    missing: 'border-red-500/70',
+    delivered: 'border-green-500/60',
+    reroute: 'border-purple-500/60'
+  };
+
+  DM.UI = {
+    onShipmentAction: null,
+    onPrefillOrder: null,
+
+    populateProductDropdowns(typeSelectId, productSelectId, selectedType, selectedProduct) {
+      const typeEl = document.getElementById(typeSelectId);
+      const prodEl = document.getElementById(productSelectId);
+      if (!typeEl || !prodEl) return;
+
+      const catalog = DM.PRODUCT_CATALOG || {};
+      const types = Object.keys(catalog);
+      if (typeEl.options.length === 0) {
+        typeEl.innerHTML = types.map((t) => `<option value="${t}">${t}</option>`).join('');
+      }
+      if (selectedType && catalog[selectedType]) {
+        typeEl.value = selectedType;
+      }
+
+      const activeType = typeEl.value || types[0];
+      const products = catalog[activeType] || [];
+      prodEl.innerHTML = products.map((p) => `<option value="${p}">${p}</option>`).join('');
+      if (selectedProduct && products.includes(selectedProduct)) {
+        prodEl.value = selectedProduct;
+      }
+    },
+
+    renderLogs() {
+      const eventLogEl = document.getElementById('eventLog');
+      eventLogEl.innerHTML = DM.AppState.logs
+        .map(
+          (entry) => `
+          <div class="border-l-2 rounded-r-lg px-2.5 py-2 ${LOG_COLORS[entry.type] || LOG_COLORS.info}">
+            <div class="flex items-center justify-between text-[10px] opacity-75 mb-0.5">
+              <span class="font-bold tracking-wider">${LOG_BADGES[entry.type] || 'SYS'}</span>
+              <span class="font-mono tabular-nums">${entry.timestamp}</span>
+            </div>
+            <div class="leading-snug">${entry.message}</div>
+          </div>
+        `
+        )
+        .join('');
+    },
+
+    showToast(title, message, type = 'info') {
+      const container = document.getElementById('toastContainer');
+      const toast = document.createElement('div');
+      toast.className = `toast-enter pointer-events-auto bg-slate-800 border ${TOAST_BORDERS[type] || TOAST_BORDERS.info} rounded-xl p-3 shadow-2xl text-xs`;
+      toast.innerHTML = `
+        <div class="font-bold text-white">${title}</div>
+        <div class="text-slate-300 mt-0.5">${message}</div>
+      `;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transition = 'opacity 0.3s ease';
+        setTimeout(() => toast.remove(), 300);
+      }, 3800);
+    },
+
+    updateSimControls() {
+      const running = DM.AppState.isSimRunning;
+      const mode = DM.AppState.transportMode;
+
+      document.getElementById('liveText').textContent = running
+        ? mode === 'sse'
+          ? 'Stream: SSE LIVE'
+          : 'Stream: LOCAL LIVE'
+        : 'Telemetry: PAUSED';
+
+      document.getElementById('liveBadge').className = running
+        ? 'flex items-center gap-2 px-3 py-1.5 rounded-lg bg-green-500/10 border border-green-500/30 text-green-400 text-xs font-medium'
+        : 'flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-400 text-xs font-medium';
+
+      document.getElementById('livePing').classList.toggle('hidden', !running);
+      document.getElementById('liveDot').className = running
+        ? 'relative inline-flex rounded-full h-2 w-2 bg-green-500'
+        : 'relative inline-flex rounded-full h-2 w-2 bg-slate-500';
+
+      document.getElementById('pauseIcon').classList.toggle('hidden', !running);
+      document.getElementById('playIcon').classList.toggle('hidden', running);
+      document.getElementById('toggleSimLabel').textContent = running ? 'Pause Sim' : 'Resume Sim';
+    },
+
+    updateKPIs() {
+      const { shipments, unitsRebalanced, co2SavedKg } = DM.AppState;
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const active = shipments.filter((s) => s.status !== 'Delivered').length;
+      const inTransit = shipments.filter(
+        (s) =>
+          s.status === 'In Transit' ||
+          s.status === 'Out for Delivery' ||
+          s.status === 'Dispatched' ||
+          s.status === 'Rerouted'
+      ).length;
+      const delayedOrOverdue = shipments.filter(
+        (s) =>
+          s.status === 'Delayed' ||
+          (s.status !== 'Delivered' && s.expectedDelivery && s.expectedDelivery < todayStr)
+      ).length;
+      const missing = shipments.filter((s) => s.status === 'Missing Anomaly').length;
+      const delivered = shipments.filter((s) => s.status === 'Delivered').length;
+
+      document.getElementById('kpiActive').textContent = active;
+      document.getElementById('kpiInTransit').textContent = inTransit;
+      document.getElementById('kpiDelayed').textContent = delayedOrOverdue;
+      document.getElementById('kpiMissing').textContent = missing;
+      document.getElementById('kpiDelivered').textContent = delivered;
+
+      const total = shipments.length || 1;
+      const resilience = Math.max(
+        40,
+        Math.round(((total - missing * 0.8 - delayedOrOverdue * 0.25) / total) * 100)
+      );
+      document.getElementById('sdg9Val').textContent = `${resilience}%`;
+      document.getElementById('sdg12Val').textContent = unitsRebalanced.toLocaleString();
+      document.getElementById('sdg13Val').textContent = `${co2SavedKg} kg`;
+    },
+
+    renderFilterBar() {
+      const bar = document.getElementById('filterBar');
+      bar.innerHTML = DM.STATUS_LIST.map((st) => {
+        const active = DM.AppState.filter === st;
+        return `<button data-filter="${st}" class="filter-btn px-2.5 py-1 rounded-lg text-[11px] font-medium border transition ${
+          active
+            ? 'bg-blue-600 border-blue-500 text-white'
+            : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-700'
+        }">${st}</button>`;
+      }).join('');
+
+      bar.querySelectorAll('.filter-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          DM.AppState.filter = btn.dataset.filter;
+          this.renderFilterBar();
+          this.renderTable();
+        });
+      });
+    },
+
+    renderTable() {
+      const { nodes, shipments, filter } = DM.AppState;
+      const tbody = document.getElementById('shipmentTableBody');
+      const emptyState = document.getElementById('emptyTableState');
+      const refreshedEl = document.getElementById('lastRefreshedLabel');
+      if (refreshedEl) {
+        refreshedEl.textContent = `Auto-refresh 3s · ${DM.AppState.lastRefreshed || DM.formatTime()}`;
+      }
+
+      const filtered =
+        filter === 'All' ? shipments : shipments.filter((s) => s.status === filter);
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = '';
+        emptyState.classList.remove('hidden');
+        return;
+      }
+      emptyState.classList.add('hidden');
+
+      const now = Date.now();
+      tbody.innerHTML = filtered
+        .map((s) => {
+          const st = DM.STATUS_STYLES[s.status] || DM.STATUS_STYLES['In Transit'];
+          const pct = Math.round(s.progress * 100);
+          const isDone = s.status === 'Delivered';
+          const hbAgeSec = Math.max(0, Math.round((now - (s.lastHeartbeat || now)) / 1000));
+          const hbBadge = isDone
+            ? '<span class="text-green-400">Arrived</span>'
+            : s.heartbeatLost
+              ? `<span class="text-red-400 font-semibold">TIMEOUT (${hbAgeSec}s)</span>`
+              : `<span class="text-blue-400">${s.lat}, ${s.lng} · ${s.speedKmh} km/h</span>`;
+
+          return `
+            <tr class="hover:bg-slate-700/40 transition">
+              <td class="py-3 px-4 font-mono tabular-nums font-bold text-white whitespace-nowrap">${s.id}</td>
+              <td class="py-3 px-4 text-slate-300 whitespace-nowrap">${s.productType || 'Electronics'}</td>
+              <td class="py-3 px-4 text-white font-medium whitespace-nowrap">
+                <div>${s.product || s.cargo}</div>
+                <div class="text-[10px] font-mono tabular-nums text-slate-400 mt-0.5">${hbBadge}</div>
+              </td>
+              <td class="py-3 px-4 font-mono tabular-nums text-slate-200 whitespace-nowrap">${s.qty}</td>
+              <td class="py-3 px-4 whitespace-nowrap">
+                <span class="text-slate-300">${nodes[s.origin].name}</span>
+                <span class="text-slate-500 mx-1">→</span>
+                <span class="text-white font-medium">${nodes[s.dest].name}</span>
+              </td>
+              <td class="py-3 px-4 text-slate-200 whitespace-nowrap">
+                <div>${s.currentCity || nodes[s.origin].name}</div>
+                <div class="text-[10px] text-slate-400">${s.carrier}</div>
+              </td>
+              <td class="py-3 px-4 min-w-[140px]">
+                <div class="flex items-center justify-between text-[11px] mb-1">
+                  <span class="font-mono tabular-nums text-slate-300 font-medium">${pct}%</span>
+                  <span class="${s.status === 'Missing Anomaly' ? 'text-red-400 font-semibold' : 'text-slate-400'}">${s.eta}</span>
+                </div>
+                <div class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden">
+                  <div class="h-full transition-all duration-300" style="width:${pct}%; background-color:${st.hex};"></div>
+                </div>
+                <div class="text-[10px] font-mono tabular-nums text-slate-500 mt-0.5">Target: ${s.expectedDelivery || '—'}</div>
+              </td>
+              <td class="py-3 px-4 whitespace-nowrap">
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${st.bg} ${st.text} ${st.border}">
+                  <span class="w-1.5 h-1.5 rounded-full" style="background-color:${st.hex};"></span>
+                  ${s.status}
+                </span>
+              </td>
+              <td class="py-3 px-4 text-right whitespace-nowrap">
+                <div class="inline-flex items-center gap-1">
+                  <button data-track-id="${s.id}" title="Open Live Tracking" class="track-btn px-2 py-1 rounded bg-blue-500/15 hover:bg-blue-500/30 border border-blue-500/30 text-blue-300 text-[10px] font-semibold transition">Track</button>
+                  ${
+                    !isDone
+                      ? `
+                    ${
+                      s.status === 'Missing Anomaly'
+                        ? `<button data-action="ping" data-id="${s.id}" title="Ping GPS Signal" class="action-btn px-2 py-1 rounded bg-blue-500/20 hover:bg-blue-500/35 border border-blue-500/40 text-blue-200 text-[10px] font-semibold transition">Ping GPS</button>`
+                        : `<button data-action="delay" data-id="${s.id}" title="Mark Delayed" class="action-btn px-2 py-1 rounded bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/30 text-amber-300 text-[10px] font-semibold transition">Delay</button>`
+                    }
+                    <button data-action="missing" data-id="${s.id}" title="Flag Missing Anomaly" class="action-btn px-2 py-1 rounded bg-red-500/15 hover:bg-red-500/30 border border-red-500/30 text-red-300 text-[10px] font-semibold transition">Missing</button>
+                    <button data-action="reroute" data-id="${s.id}" title="Reroute Shipment" class="action-btn px-2 py-1 rounded bg-purple-500/15 hover:bg-purple-500/30 border border-purple-500/30 text-purple-300 text-[10px] font-semibold transition">Reroute</button>
+                    <button data-action="deliver" data-id="${s.id}" title="Mark Delivered" class="action-btn px-2 py-1 rounded bg-green-500/15 hover:bg-green-500/30 border border-green-500/30 text-green-300 text-[10px] font-semibold transition">Deliver</button>
+                  `
+                      : `<span class="text-[11px] text-green-400 font-medium ml-1">Locked ✓</span>`
+                  }
+                </div>
+              </td>
+            </tr>
+          `;
+        })
+        .join('');
+
+      tbody.querySelectorAll('.action-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (typeof this.onShipmentAction === 'function') {
+            this.onShipmentAction(btn.dataset.id, btn.dataset.action);
+          }
+        });
+      });
+
+      tbody.querySelectorAll('.track-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.openTrackingDrawer(btn.dataset.trackId);
+        });
+      });
+
+      const idList = document.getElementById('shipmentIdList');
+      if (idList) {
+        idList.innerHTML = shipments
+          .map((s) => `<option value="${s.id}">${s.product || s.cargo} → ${nodes[s.dest].name}</option>`)
+          .join('');
+      }
+    },
+
+    renderRestock() {
+      const tbody = document.getElementById('restockTableBody');
+      const usageSel = document.getElementById('usageItemSelect');
+      if (!tbody) return;
+
+      const { restockItems, nodes } = DM.AppState;
+      const items = restockItems || [];
+
+      tbody.innerHTML = items.length
+        ? items
+            .map((r) => {
+              const branchName = nodes[r.branchId]?.name || r.branchId;
+              const isUrgent = Boolean(r.speedUpShipmentId);
+              const needsOrder = !isUrgent && r.suggestedOrderQty > 0;
+              const recClass = isUrgent
+                ? 'bg-red-500/15 text-red-300 border-red-500/40'
+                : needsOrder
+                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                  : 'bg-green-500/15 text-green-300 border-green-500/40';
+
+              const actionBtn = isUrgent
+                ? `<button data-expedite-id="${r.speedUpShipmentId}" class="expedite-btn px-2 py-1 rounded bg-purple-500/20 hover:bg-purple-500/35 border border-purple-500/40 text-purple-200 text-[10px] font-semibold transition">Speed Up</button>`
+                : needsOrder
+                  ? `<button data-order-branch="${r.branchId}" data-order-type="${r.productType}" data-order-product="${r.product}" data-order-qty="${r.suggestedOrderQty}" class="order-restock-btn px-2 py-1 rounded bg-blue-500/20 hover:bg-blue-500/35 border border-blue-500/40 text-blue-200 text-[10px] font-semibold transition">Order ${r.suggestedOrderQty}</button>`
+                  : `<span class="text-[10px] text-green-400">OK</span>`;
+
+              return `
+                <tr class="hover:bg-slate-700/30 transition">
+                  <td class="py-2.5 px-3 text-slate-200 whitespace-nowrap">${branchName}</td>
+                  <td class="py-2.5 px-3 text-white font-medium whitespace-nowrap">
+                    <div>${r.product}</div>
+                    <div class="text-[10px] text-slate-400">${r.productType}</div>
+                  </td>
+                  <td class="py-2.5 px-3 font-mono tabular-nums text-white font-semibold">${r.stockOnHand}</td>
+                  <td class="py-2.5 px-3 font-mono tabular-nums text-slate-300">${r.avgDailyUsage}/day</td>
+                  <td class="py-2.5 px-3 font-mono tabular-nums text-blue-400 font-semibold">${r.incomingQty}</td>
+                  <td class="py-2.5 px-3 font-mono tabular-nums text-slate-400">${r.deliveryDays}d / ${r.safetyDays}d</td>
+                  <td class="py-2.5 px-3 font-mono tabular-nums ${r.daysUntilRunout !== null && r.daysUntilRunout <= r.deliveryDays ? 'text-red-400 font-semibold' : 'text-slate-300'}">${r.runOutDate}</td>
+                  <td class="py-2.5 px-3 whitespace-nowrap">
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold border ${recClass}">${r.recommendation}</span>
+                  </td>
+                  <td class="py-2.5 px-3 text-right whitespace-nowrap">${actionBtn}</td>
+                </tr>
+              `;
+            })
+            .join('')
+        : '<tr><td colspan="9" class="py-6 text-center text-slate-400">No destination items yet.</td></tr>';
+
+      tbody.querySelectorAll('.expedite-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (typeof this.onShipmentAction === 'function') {
+            this.onShipmentAction(btn.dataset.expediteId, 'reroute');
+          }
+        });
+      });
+
+      tbody.querySelectorAll('.order-restock-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (typeof this.onPrefillOrder === 'function') {
+            this.onPrefillOrder({
+              dest: btn.dataset.orderBranch,
+              productType: btn.dataset.orderType,
+              product: btn.dataset.orderProduct,
+              qty: Number(btn.dataset.orderQty)
+            });
+          }
+        });
+      });
+
+      if (usageSel) {
+        const prev = usageSel.value;
+        usageSel.innerHTML = items
+          .map(
+            (r) =>
+              `<option value="${r.id}">${nodes[r.branchId]?.short || r.branchId} · ${r.product} (Stock: ${r.stockOnHand})</option>`
+          )
+          .join('');
+        if (prev && items.some((r) => r.id === prev)) {
+          usageSel.value = prev;
+        }
+      }
+    },
+
+    syncUpdateModalLockState() {
+      const sel = document.getElementById('updateShipmentSelect');
+      const errEl = document.getElementById('updateFormError');
+      const submitBtn = document.getElementById('updateSubmitBtn');
+      if (!sel || !errEl || !submitBtn) return;
+
+      const s = DM.AppState.shipments.find((item) => item.id === sel.value);
+      const isDelivered = s && s.status === 'Delivered';
+      submitBtn.disabled = Boolean(isDelivered);
+      if (isDelivered) {
+        errEl.textContent = 'Delivered orders cannot be updated again.';
+        errEl.classList.remove('hidden');
+      } else {
+        errEl.classList.add('hidden');
+      }
+    },
+
+    populateUpdateModalOptions() {
+      const sel = document.getElementById('updateShipmentSelect');
+      if (!sel) return;
+      const { shipments, nodes } = DM.AppState;
+      const prev = sel.value;
+      sel.innerHTML = shipments
+        .map((s) => {
+          const lockTag = s.status === 'Delivered' ? ' · Delivered (Locked)' : '';
+          return `<option value="${s.id}">${s.id} | ${s.product || s.cargo} (${nodes[s.origin].short} → ${nodes[s.dest].short})${lockTag}</option>`;
+        })
+        .join('');
+      if (prev && shipments.some((s) => s.id === prev)) {
+        sel.value = prev;
+      } else {
+        const firstActive = shipments.find((s) => s.status !== 'Delivered');
+        if (firstActive) sel.value = firstActive.id;
+      }
+      this.syncUpdateModalLockState();
+    },
+
+    openTrackingDrawer(shipmentId) {
+      DM.AppState.selectedShipmentId = shipmentId;
+      document.getElementById('trackingDrawer').classList.remove('hidden');
+      this.renderTrackingDrawer();
+      DM.Map.render();
+    },
+
+    closeTrackingDrawer() {
+      DM.AppState.selectedShipmentId = null;
+      document.getElementById('trackingDrawer').classList.add('hidden');
+      DM.Map.render();
+    },
+
+    renderTrackingDrawer() {
+      const id = DM.AppState.selectedShipmentId;
+      if (!id) return;
+
+      const s = DM.AppState.shipments.find((item) => item.id === id);
+      if (!s) {
+        this.closeTrackingDrawer();
+        return;
+      }
+
+      const { nodes, shipments } = DM.AppState;
+      const st = DM.STATUS_STYLES[s.status] || DM.STATUS_STYLES['In Transit'];
+      const pct = Math.round(s.progress * 100);
+      const hbAgeSec = Math.max(0, Math.round((Date.now() - (s.lastHeartbeat || Date.now())) / 1000));
+      const isDone = s.status === 'Delivered';
+
+      const drawerSelect = document.getElementById('drawerShipmentSelect');
+      if (drawerSelect) {
+        drawerSelect.innerHTML = shipments
+          .map(
+            (item) =>
+              `<option value="${item.id}" ${item.id === s.id ? 'selected' : ''}>${item.id} | ${item.product || item.cargo} → ${nodes[item.dest].name}</option>`
+          )
+          .join('');
+      }
+
+      document.getElementById('drawerShipmentId').textContent = s.id;
+      document.getElementById('drawerCargo').textContent = `${s.qty} ${s.product || s.cargo} (${s.productType || 'Item'}) · ${s.carrier}`;
+      document.getElementById('drawerRoute').textContent = `${nodes[s.origin].name} → ${nodes[s.dest].name} · Current city: ${s.currentCity || nodes[s.origin].name}`;
+      document.getElementById('drawerStatusBadge').innerHTML = `
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${st.bg} ${st.text} ${st.border}">
+          <span class="w-1.5 h-1.5 rounded-full" style="background-color:${st.hex};"></span>
+          ${s.status}
+        </span>
+      `;
+      document.getElementById('drawerGps').textContent = `${s.lat}, ${s.lng}`;
+      document.getElementById('drawerSpeed').textContent = `${s.speedKmh} km/h`;
+      document.getElementById('drawerHeading').textContent = s.heading || 'N/A';
+      document.getElementById('drawerHeartbeat').innerHTML = isDone
+        ? '<span class="text-green-400">Trip Complete</span>'
+        : s.heartbeatLost
+          ? `<span class="text-red-400 font-bold tabular-nums">TIMEOUT (${hbAgeSec}s)</span>`
+          : `<span class="text-green-400 tabular-nums">Healthy (${hbAgeSec}s ago)</span>`;
+      document.getElementById('drawerProgressLabel').textContent = `${pct}% · ETA ${s.eta}`;
+      document.getElementById('drawerProgressBar').style.width = `${pct}%`;
+      document.getElementById('drawerProgressBar').style.backgroundColor = st.hex;
+
+      DM.Map.renderOrderTrackMap(s);
+
+      const actionsEl = document.getElementById('drawerActions');
+      actionsEl.innerHTML = isDone
+        ? `<div class="text-xs text-green-400 font-semibold">Delivered orders are locked and cannot be updated again.</div>`
+        : `
+          <button data-drawer-action="ping" class="px-2.5 py-1.5 rounded-lg bg-blue-500/20 hover:bg-blue-500/30 border border-blue-500/40 text-blue-200 text-[11px] font-semibold transition">Ping GPS</button>
+          <button data-drawer-action="delay" class="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/30 text-amber-300 text-[11px] font-semibold transition">Delay</button>
+          <button data-drawer-action="reroute" class="px-2.5 py-1.5 rounded-lg bg-purple-500/15 hover:bg-purple-500/30 border border-purple-500/30 text-purple-300 text-[11px] font-semibold transition">Reroute</button>
+          <button data-drawer-action="deliver" class="px-2.5 py-1.5 rounded-lg bg-green-500/15 hover:bg-green-500/30 border border-green-500/30 text-green-300 text-[11px] font-semibold transition">Deliver</button>
+        `;
+
+      actionsEl.querySelectorAll('[data-drawer-action]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (typeof this.onShipmentAction === 'function') {
+            this.onShipmentAction(s.id, btn.dataset.drawerAction);
+          }
+        });
+      });
+
+      const timelineEl = document.getElementById('drawerTimeline');
+      const crumbs = Array.isArray(s.breadcrumbs) ? s.breadcrumbs : [];
+      timelineEl.innerHTML = crumbs.length
+        ? crumbs
+            .map(
+              (b) => `
+              <div class="relative pl-4 pb-3 border-l border-slate-700 last:pb-0">
+                <span class="absolute -left-[5px] top-1 w-2 h-2 rounded-full bg-blue-500"></span>
+                <div class="flex items-center justify-between text-[11px]">
+                  <span class="font-semibold text-white">${b.status}${b.city ? ` · ${b.city}` : ''}</span>
+                  <span class="font-mono tabular-nums text-slate-400">${b.time}</span>
+                </div>
+                <div class="text-[11px] font-mono tabular-nums text-slate-400 mt-0.5">${Math.round(b.progress * 100)}% · ${b.lat}, ${b.lng} · ${b.speedKmh ?? 0} km/h</div>
+              </div>
+            `
+            )
+            .join('')
+        : '<div class="text-xs text-slate-500">No tracking history yet.</div>';
+    },
+
+    renderInventory() {
+      const grid = document.getElementById('inventoryGrid');
+      grid.innerHTML = Object.values(DM.AppState.nodes)
+        .map((n) => {
+          const pct = Math.round((n.stock / n.capacity) * 100);
+          const isLow = pct < 35;
+          const barColor = isLow ? 'bg-amber-500' : pct > 75 ? 'bg-green-500' : 'bg-blue-500';
+          return `
+            <div class="bg-slate-900 border ${isLow ? 'border-amber-500/50' : 'border-slate-700'} rounded-lg p-3">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-white">${n.id === 'central' ? 'Bengaluru WH' : n.name}</span>
+                <span class="text-[10px] font-mono tabular-nums ${isLow ? 'text-amber-400 font-bold' : 'text-slate-400'}">${pct}%</span>
+              </div>
+              <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden mt-2">
+                <div class="h-full ${barColor} transition-all duration-300" style="width:${pct}%"></div>
+              </div>
+              <div class="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-400 mt-1.5">
+                <span>${n.stock.toLocaleString()} units</span>
+                <span class="font-sans">${isLow ? 'LOW STOCK' : 'OK'}</span>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    },
+
+    renderAll() {
+      this.updateSimControls();
+      this.updateKPIs();
+      DM.Map.render();
+      this.renderTable();
+      this.renderRestock();
+      this.renderInventory();
+      this.renderLogs();
+      this.populateUpdateModalOptions();
+      this.renderTrackingDrawer();
+    }
+  };
+})(window);

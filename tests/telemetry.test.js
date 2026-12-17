@@ -1,0 +1,277 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+
+const { createTelemetryServer } = require('../server.js');
+const { initDatabase } = require('../db.js');
+
+function requestJson(baseUrl, method, urlPath, body) {
+  return new Promise((resolve, reject) => {
+    const url = new URL(urlPath, baseUrl);
+    const payload = body ? JSON.stringify(body) : null;
+    const req = http.request(
+      url,
+      {
+        method,
+        headers: payload
+          ? {
+              'Content-Type': 'application/json',
+              'Content-Length': Buffer.byteLength(payload)
+            }
+          : {}
+      },
+      (res) => {
+        let raw = '';
+        res.on('data', (chunk) => (raw += chunk));
+        res.on('end', () => {
+          try {
+            resolve({ status: res.statusCode, data: raw ? JSON.parse(raw) : null });
+          } catch {
+            resolve({ status: res.statusCode, data: raw });
+          }
+        });
+      }
+    );
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+test('MAP_CONFIG & PRODUCT_CATALOG cover Karnataka nodes, zoom lock, semantic colors, and 5 categories', () => {
+  const { MAP_CONFIG, NETWORK_NODES, STATUS_STYLES, PRODUCT_CATALOG } = globalThis.DM;
+  assert.ok(MAP_CONFIG);
+  assert.equal(MAP_CONFIG.tileUrl, 'https://tile.openstreetmap.org/{z}/{x}/{y}.png');
+  assert.equal(MAP_CONFIG.minZoom, 6);
+  assert.equal(MAP_CONFIG.maxBounds.length, 2);
+  assert.deepEqual(Object.keys(NETWORK_NODES), ['central', 'mysuru', 'mangaluru', 'hubballi', 'kalaburagi']);
+  for (const node of Object.values(NETWORK_NODES)) {
+    assert.ok(node.lat >= 11.5 && node.lat <= 18.5);
+    assert.ok(node.lng >= 74.0 && node.lng <= 78.6);
+  }
+  assert.deepEqual(Object.keys(PRODUCT_CATALOG), [
+    'Paper & Office Supplies',
+    'Electronics',
+    'Household Appliances',
+    'Furniture',
+    'Kitchenware',
+    'Clothing'
+  ]);
+  assert.equal(STATUS_STYLES['In Transit'].hex, '#3b82f6');
+  assert.equal(STATUS_STYLES['Delivered'].hex, '#22c55e');
+  assert.equal(STATUS_STYLES['Delayed'].hex, '#f59e0b');
+  assert.equal(STATUS_STYLES['Missing Anomaly'].hex, '#ef4444');
+  assert.equal(STATUS_STYLES['Rerouted'].hex, '#a855f7');
+});
+
+test('computeGeoPosition interpolates coordinates and computeHeading returns compass bearing', () => {
+  const DM = globalThis.DM;
+  const start = DM.computeGeoPosition('central', 'kalaburagi', 0);
+  const end = DM.computeGeoPosition('central', 'kalaburagi', 1);
+  const mid = DM.computeGeoPosition('central', 'kalaburagi', 0.5);
+
+  assert.equal(start.lat, DM.NETWORK_NODES.central.lat);
+  assert.equal(end.lat, DM.NETWORK_NODES.kalaburagi.lat);
+  assert.ok(mid.lat > start.lat && mid.lat < end.lat);
+
+  const heading = DM.computeHeading('central', 'hubballi');
+  assert.match(heading, /^(N|NE|E|SE|S|SW|W|NW)\s+\d+°$/);
+});
+
+test('heartbeat watchdog, drop_heartbeat, stock validation, and delivered lock work properly', () => {
+  const { AppState } = globalThis.DM;
+  AppState.reset();
+
+  // Over-stock rejection
+  assert.throws(
+    () =>
+      AppState.addShipment({
+        origin: 'kalaburagi',
+        dest: 'central',
+        qty: 2000,
+        productType: 'Electronics',
+        product: 'Laptops',
+        carrier: 'Dunder Fleet Express'
+      }),
+    /Insufficient stock/
+  );
+
+  // Silent GPS drop triggers watchdog after 12s
+  const s = AppState.updateStatus('DM-101', 'drop_heartbeat');
+  assert.equal(s.silentDrop, true);
+  const futureTime = s.lastHeartbeat + globalThis.DM.HEARTBEAT_TIMEOUT_MS + 500;
+  const events = AppState.stepSimulation(futureTime);
+  assert.equal(s.status, 'Missing Anomaly');
+  assert.ok(events.some((e) => e.id === 'DM-101' && e.type === 'missing'));
+
+  // Ping restores signal
+  AppState.updateStatus('DM-101', 'ping');
+  assert.equal(s.status, 'In Transit');
+  assert.equal(s.heartbeatLost, false);
+
+  // Delivered order cannot be updated again
+  assert.throws(() => AppState.setManualStatus('DM-106', 'Delayed', 'mysuru'), /Delivered orders cannot be updated again/);
+});
+
+test('legacy paper-version SQLite shipments.db is upgraded automatically with zero data loss', (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-legacy-'));
+  const legacyPath = path.join(tmpDir, 'shipments.db');
+
+  // Create an older paper-only shipments.db schema
+  const oldDb = new DatabaseSync(legacyPath);
+  oldDb.exec(`
+    CREATE TABLE shipments (
+      id TEXT PRIMARY KEY,
+      cargo TEXT,
+      qty INTEGER,
+      origin TEXT,
+      dest TEXT,
+      status TEXT
+    );
+    INSERT INTO shipments (id, cargo, qty, origin, dest, status)
+    VALUES ('DM-900', '500 Reams A4 Standard', 500, 'central', 'mysuru', 'In Transit');
+  `);
+  oldDb.close();
+
+  // Open with initDatabase() and verify automatic schema upgrade
+  const dbLayer = initDatabase(legacyPath, globalThis.DM);
+  t.after(() => {
+    try { dbLayer.db.close(); } catch {}
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  dbLayer.loadIntoAppState(globalThis.DM.AppState);
+  const migrated = globalThis.DM.AppState.shipments.find((s) => s.id === 'DM-900');
+  assert.ok(migrated);
+  assert.equal(migrated.productType, 'Paper & Office Supplies');
+  assert.equal(migrated.product, 'A4 Standard');
+  assert.equal(migrated.qty, 500);
+  assert.ok(migrated.breadcrumbs.length >= 1);
+
+  const restockMatch = globalThis.DM.AppState.restockItems.find(
+    (r) => r.branchId === 'mysuru' && r.product === 'A4 Standard'
+  );
+  assert.ok(restockMatch);
+  assert.equal(restockMatch.incomingQty, 500);
+});
+
+test('SQLite SSE server supports shipments, restock usage, delivered lock, and SSE cap', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-srv-'));
+  const dbPath = path.join(tmpDir, 'shipments.db');
+
+  const server = createTelemetryServer({ tickIntervalMs: 150, dbPath, maxSseClients: 2 });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  // 1. State endpoint includes restockItems
+  const stateRes = await requestJson(baseUrl, 'GET', '/api/state');
+  assert.equal(stateRes.status, 200);
+  assert.ok(Array.isArray(stateRes.data.shipments));
+  assert.ok(Array.isArray(stateRes.data.restockItems));
+  assert.ok(stateRes.data.restockItems.length >= 4);
+
+  // 2. Reject past expectedDelivery date
+  const pastRes = await requestJson(baseUrl, 'POST', '/api/shipments', {
+    origin: 'central',
+    dest: 'kalaburagi',
+    qty: 10,
+    productType: 'Electronics',
+    product: 'Smartphones',
+    expectedDelivery: '2020-01-01'
+  });
+  assert.equal(pastRes.status, 400);
+
+  // 3. Dispatch a valid shipment
+  const futureDate = new Date(Date.now() + 86400000 * 3).toISOString().slice(0, 10);
+  const dispatchRes = await requestJson(baseUrl, 'POST', '/api/shipments', {
+    origin: 'central',
+    dest: 'kalaburagi',
+    qty: 30,
+    productType: 'Electronics',
+    product: 'Smartphones',
+    carrier: 'Dunder Fleet Express',
+    expectedDelivery: futureDate
+  });
+  assert.equal(dispatchRes.status, 201);
+  const newId = dispatchRes.data.shipment.id;
+
+  // 4. Update status to Out for Delivery at Hubballi
+  const statusRes = await requestJson(baseUrl, 'POST', `/api/shipments/${newId}/status`, {
+    status: 'Out for Delivery',
+    cityId: 'hubballi'
+  });
+  assert.equal(statusRes.status, 200);
+  assert.equal(statusRes.data.shipment.status, 'Out for Delivery');
+  assert.equal(statusRes.data.shipment.currentCity, 'Hubballi');
+
+  // 5. Restock upsert + usage logging calculates avgDailyUsage & recommendation
+  const restockSave = await requestJson(baseUrl, 'POST', '/api/restock', {
+    branchId: 'kalaburagi',
+    productType: 'Electronics',
+    product: 'Smartphones',
+    stockOnHand: 20,
+    deliveryDays: 2,
+    safetyDays: 2
+  });
+  assert.equal(restockSave.status, 200);
+
+  const badUsageRes = await requestJson(baseUrl, 'POST', '/api/restock/usage', {
+    restockId: 'kalaburagi::Smartphones',
+    qtyUsed: -5
+  });
+  assert.equal(badUsageRes.status, 400);
+
+  const usageRes = await requestJson(baseUrl, 'POST', '/api/restock/usage', {
+    restockId: 'kalaburagi::Smartphones',
+    qtyUsed: 15
+  });
+  assert.equal(usageRes.status, 200);
+  const trackedItem = usageRes.data.snapshot.restockItems.find(
+    (r) => r.id === 'kalaburagi::Smartphones'
+  );
+  assert.equal(trackedItem.stockOnHand, 20);
+  assert.equal(trackedItem.avgDailyUsage, 15);
+  assert.equal(trackedItem.incomingQty, 30);
+  assert.match(trackedItem.recommendation, /Speed up incoming shipment/);
+
+  // 6. Deliver shipment and verify Delivered lock prevents further updates
+  const deliverRes = await requestJson(baseUrl, 'POST', `/api/shipments/${newId}/action`, {
+    action: 'deliver'
+  });
+  assert.equal(deliverRes.status, 200);
+  assert.equal(deliverRes.data.shipment.status, 'Delivered');
+
+  const lockedRes = await requestJson(baseUrl, 'POST', `/api/shipments/${newId}/status`, {
+    status: 'Delayed',
+    cityId: 'kalaburagi'
+  });
+  assert.equal(lockedRes.status, 400);
+  assert.match(lockedRes.data.error, /Delivered orders cannot be updated again/);
+
+  // 7. Verify SSE stream and maxSseClients cap
+  const streams = [];
+  for (let i = 0; i < 4; i += 1) {
+    await new Promise((resolve) => {
+      const req = http.get(`${baseUrl}/api/stream`, (res) => {
+        streams.push({ req, res });
+        res.once('data', () => resolve());
+      });
+      req.on('error', () => {});
+    });
+  }
+  await new Promise((r) => setTimeout(r, 40));
+  const healthRes = await requestJson(baseUrl, 'GET', '/api/health');
+  assert.equal(healthRes.status, 200);
+  assert.ok(healthRes.data.clients <= 2);
+  streams.forEach(({ req }) => req.destroy());
+});

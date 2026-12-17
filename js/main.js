@@ -1,0 +1,315 @@
+// ============================================================
+// Application Boot, Event Bindings & 3s Auto-Refresh Wiring
+// ============================================================
+(function (global) {
+  const DM = (global.DM = global.DM || {});
+  const { AppState, UI, Map: NetworkMap, Telemetry } = DM;
+
+  UI.onShipmentAction = (id, action) => {
+    Telemetry.sendShipmentAction(id, action).catch((err) => {
+      UI.showToast('Action Error', err.message, 'missing');
+    });
+  };
+
+  NetworkMap.onOpenTracking = (shipmentId) => {
+    UI.openTrackingDrawer(shipmentId);
+  };
+
+  document.getElementById('toggleSimBtn').addEventListener('click', () => {
+    Telemetry.toggleSimulation().catch((err) => {
+      UI.showToast('Telemetry Error', err.message, 'missing');
+    });
+  });
+
+  document.getElementById('injectDisruptionBtn').addEventListener('click', () => {
+    Telemetry.injectDisruption().catch((err) => {
+      UI.showToast('Disruption Error', err.message, 'missing');
+    });
+  });
+
+  document.getElementById('resetDemoBtn').addEventListener('click', () => {
+    UI.closeTrackingDrawer();
+    NetworkMap.closeInspector();
+    Telemetry.resetDemo().catch((err) => {
+      UI.showToast('Reset Error', err.message, 'missing');
+    });
+  });
+
+  document.getElementById('clearLogBtn').addEventListener('click', () => {
+    Telemetry.clearLogs().catch((err) => {
+      UI.showToast('Log Error', err.message, 'missing');
+    });
+  });
+
+  document
+    .getElementById('closeInspectorBtn')
+    .addEventListener('click', () => NetworkMap.closeInspector());
+
+  document
+    .getElementById('closeDrawerBtn')
+    .addEventListener('click', () => UI.closeTrackingDrawer());
+
+  document.getElementById('drawerShipmentSelect').addEventListener('change', (e) => {
+    if (e.target.value) {
+      UI.openTrackingDrawer(e.target.value);
+    }
+  });
+
+  document.getElementById('mapModeGeoBtn').addEventListener('click', () => {
+    NetworkMap.setMode('geo');
+  });
+
+  document.getElementById('mapModeSvgBtn').addEventListener('click', () => {
+    NetworkMap.setMode('svg');
+  });
+
+  document.getElementById('mapZoomLockBtn').addEventListener('click', () => {
+    NetworkMap.toggleZoomLock();
+  });
+
+  document.getElementById('trackByIdForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = document.getElementById('trackIdInput');
+    const query = (input.value || '').trim().toUpperCase();
+    if (!query) {
+      UI.showToast('Enter Tracking ID', 'Type a shipment ID such as DM-101.', 'info');
+      return;
+    }
+    const match = AppState.shipments.find((s) => s.id.toUpperCase() === query);
+    if (!match) {
+      UI.showToast('Shipment Not Found', `No shipment found with ID "${query}".`, 'missing');
+      return;
+    }
+    UI.openTrackingDrawer(match.id);
+  });
+
+  // Product cascading dropdowns (New Shipment + Restock Entry)
+  UI.populateProductDropdowns('formProductType', 'formProduct');
+  UI.populateProductDropdowns('restockProductType', 'restockProduct');
+
+  document.getElementById('formProductType').addEventListener('change', () => {
+    UI.populateProductDropdowns('formProductType', 'formProduct');
+  });
+  document.getElementById('restockProductType').addEventListener('change', () => {
+    UI.populateProductDropdowns('restockProductType', 'restockProduct');
+  });
+
+  // New Shipment Modal Bindings + Live Route Preview Map
+  const modal = document.getElementById('newShipmentModal');
+  const formError = document.getElementById('formError');
+  const formOrigin = document.getElementById('formOrigin');
+  const formDest = document.getElementById('formDest');
+  const formExpectedDate = document.getElementById('formExpectedDate');
+
+  function syncExpectedDateBounds() {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    formExpectedDate.min = todayStr;
+    if (!formExpectedDate.value || formExpectedDate.value < todayStr) {
+      formExpectedDate.value = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    }
+  }
+  syncExpectedDateBounds();
+
+  const refreshDispatchPreview = () => {
+    if (formOrigin.value && formDest.value) {
+      NetworkMap.renderDispatchPreview(formOrigin.value, formDest.value);
+    }
+  };
+
+  const closeModal = () => {
+    modal.classList.add('hidden');
+    formError.classList.add('hidden');
+  };
+
+  document.getElementById('openModalBtn').addEventListener('click', () => {
+    syncExpectedDateBounds();
+    modal.classList.remove('hidden');
+    refreshDispatchPreview();
+  });
+  document.getElementById('closeModalBtn').addEventListener('click', closeModal);
+  document.getElementById('cancelModalBtn').addEventListener('click', closeModal);
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) closeModal();
+  });
+  formOrigin.addEventListener('change', refreshDispatchPreview);
+  formDest.addEventListener('change', refreshDispatchPreview);
+
+  UI.onPrefillOrder = ({ dest, productType, product, qty }) => {
+    syncExpectedDateBounds();
+    UI.populateProductDropdowns('formProductType', 'formProduct', productType, product);
+    formOrigin.value = dest === 'central' ? 'hubballi' : 'central';
+    formDest.value = dest;
+    document.getElementById('formQty').value = Math.max(1, qty || 25);
+    modal.classList.remove('hidden');
+    refreshDispatchPreview();
+  };
+
+  document.getElementById('newShipmentForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const productType = document.getElementById('formProductType').value;
+    const product = document.getElementById('formProduct').value;
+    const origin = formOrigin.value;
+    const dest = formDest.value;
+    const qty = parseInt(document.getElementById('formQty').value, 10) || 1;
+    const carrier = document.getElementById('formCarrier').value;
+    const expectedDelivery = formExpectedDate.value;
+    const todayStr = new Date().toISOString().slice(0, 10);
+
+    if (!origin || !dest) {
+      formError.textContent = 'Please select both origin and destination branches.';
+      formError.classList.remove('hidden');
+      return;
+    }
+
+    if (origin === dest) {
+      formError.textContent = 'Origin and destination branches must be different.';
+      formError.classList.remove('hidden');
+      return;
+    }
+
+    if (!expectedDelivery || expectedDelivery < todayStr) {
+      formError.textContent = 'Expected delivery date must be today or later.';
+      formError.classList.remove('hidden');
+      return;
+    }
+
+    const availableStock = AppState.nodes[origin]?.stock ?? 0;
+    if (qty > availableStock) {
+      formError.textContent = `Insufficient stock at ${AppState.nodes[origin].name} (${availableStock.toLocaleString()} available).`;
+      formError.classList.remove('hidden');
+      return;
+    }
+
+    try {
+      await Telemetry.dispatchShipment({
+        origin,
+        dest,
+        qty,
+        productType,
+        product,
+        carrier,
+        expectedDelivery
+      });
+      closeModal();
+    } catch (err) {
+      formError.textContent = err.message;
+      formError.classList.remove('hidden');
+    }
+  });
+
+  // Update Status Modal Bindings
+  const updateModal = document.getElementById('updateStatusModal');
+  const updateError = document.getElementById('updateFormError');
+  const closeUpdateModal = () => {
+    updateModal.classList.add('hidden');
+    updateError.classList.add('hidden');
+  };
+
+  document.getElementById('openUpdateModalBtn').addEventListener('click', () => {
+    UI.populateUpdateModalOptions();
+    updateModal.classList.remove('hidden');
+  });
+  document
+    .getElementById('updateShipmentSelect')
+    .addEventListener('change', () => UI.syncUpdateModalLockState());
+  document.getElementById('closeUpdateModalBtn').addEventListener('click', closeUpdateModal);
+  document.getElementById('cancelUpdateModalBtn').addEventListener('click', closeUpdateModal);
+  updateModal.addEventListener('click', (e) => {
+    if (e.target === updateModal) closeUpdateModal();
+  });
+
+  document.getElementById('updateStatusForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = document.getElementById('updateShipmentSelect').value;
+    const status = document.getElementById('updateStatusSelect').value;
+    const cityId = document.getElementById('updateCitySelect').value || null;
+
+    if (!id) {
+      updateError.textContent = 'Please select a shipment.';
+      updateError.classList.remove('hidden');
+      return;
+    }
+
+    try {
+      await Telemetry.setManualStatus(id, status, cityId);
+      closeUpdateModal();
+    } catch (err) {
+      updateError.textContent = err.message;
+      updateError.classList.remove('hidden');
+    }
+  });
+
+  // Restock & Usage Forms
+  document.getElementById('restockEntryForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await Telemetry.upsertRestockItem({
+        branchId: document.getElementById('restockBranch').value,
+        productType: document.getElementById('restockProductType').value,
+        product: document.getElementById('restockProduct').value,
+        stockOnHand: parseInt(document.getElementById('restockStockInput').value, 10) || 0,
+        deliveryDays: parseInt(document.getElementById('restockDeliveryDays').value, 10) || 2,
+        safetyDays: parseInt(document.getElementById('restockSafetyDays').value, 10) || 2
+      });
+    } catch (err) {
+      UI.showToast('Restock Error', err.message, 'missing');
+    }
+  });
+
+  document.getElementById('usageLogForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const restockId = document.getElementById('usageItemSelect').value;
+      const qtyUsed = parseInt(document.getElementById('usageQtyInput').value, 10);
+      if (!Number.isFinite(qtyUsed) || qtyUsed <= 0) {
+        UI.showToast('Invalid Usage', 'Usage quantity must be a positive number (> 0).', 'missing');
+        return;
+      }
+      await Telemetry.logRestockUsage(restockId, qtyUsed);
+    } catch (err) {
+      UI.showToast('Usage Error', err.message, 'missing');
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeModal();
+      closeUpdateModal();
+      UI.closeTrackingDrawer();
+      NetworkMap.closeInspector();
+    }
+  });
+
+  // Automatic 3-second UI refresh timer (keeps follower tabs & timestamps fresh every 3s)
+  setInterval(async () => {
+    if (Telemetry.mode === 'sse' && !Telemetry.isLeader) {
+      try {
+        const res = await fetch('/api/state', { cache: 'no-store' });
+        if (res.ok) {
+          const snapshot = await res.json();
+          AppState.applySnapshot(snapshot);
+        }
+      } catch {
+        // Ignore transient poll errors; SSE leader or fallback handles state
+      }
+    }
+    AppState.lastRefreshed = DM.formatTime();
+    UI.renderAll();
+  }, 3000);
+
+  // Initial Boot
+  if (AppState.logs.length === 0) {
+    AppState.addLog('Command Center initialized (SQLite shipments.db + 3s Auto-Refresh).', 'info');
+    AppState.addLog('ALERT: <strong>DM-103</strong> missing telemetry detected between Mangaluru & Hubballi.', 'missing');
+    AppState.addLog('<strong>DM-102</strong> delayed en route to Kalaburagi (+45m supplier lag).', 'delay');
+  }
+
+  UI.renderFilterBar();
+  UI.renderAll();
+
+  Telemetry.connect({
+    onUpdate: () => UI.renderAll(),
+    onToast: (title, msg, type) => UI.showToast(title, msg, type),
+    onTransportChange: () => UI.updateSimControls()
+  });
+})(window);
