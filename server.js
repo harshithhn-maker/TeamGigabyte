@@ -23,8 +23,8 @@ function createTelemetryServer(options = {}) {
   // Reset initial boot logs once if empty
   if (AppState.logs.length === 0) {
     AppState.addLog('Command Center initialized (Real-Time SSE Telemetry Engine).', 'info');
-    AppState.addLog('ALERT: <strong>DM-103</strong> missing telemetry detected between Delhi NCR & Mumbai.', 'missing');
-    AppState.addLog('<strong>DM-102</strong> delayed en route to Kolkata (+45m supplier lag).', 'delay');
+    AppState.addLog('ALERT: <strong>DM-103</strong> missing telemetry detected between Scranton & Utica.', 'missing');
+    AppState.addLog('<strong>DM-102</strong> delayed en route to Nashua (+45m supplier lag).', 'delay');
   }
 
   const sseClients = new Set();

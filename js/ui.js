@@ -5,12 +5,12 @@
   const DM = (global.DM = global.DM || {});
 
   const LOG_COLORS = {
-    info: 'border-slate-700 bg-slate-950/60 text-slate-300',
-    transit: 'border-blue-500/40 bg-blue-500/10 text-blue-200',
-    delay: 'border-amber-500/40 bg-amber-500/10 text-amber-200',
-    missing: 'border-rose-500/50 bg-rose-500/15 text-rose-200',
-    reroute: 'border-violet-500/40 bg-violet-500/10 text-violet-200',
-    delivered: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+    info: 'border-slate-600 bg-slate-900/80 text-slate-300',
+    transit: 'border-blue-500/50 bg-blue-500/10 text-blue-200',
+    delay: 'border-amber-500/50 bg-amber-500/10 text-amber-200',
+    missing: 'border-red-500/60 bg-red-500/15 text-red-200',
+    reroute: 'border-purple-500/50 bg-purple-500/10 text-purple-200',
+    delivered: 'border-green-500/50 bg-green-500/10 text-green-200'
   };
 
   const LOG_BADGES = {
@@ -23,11 +23,11 @@
   };
 
   const TOAST_BORDERS = {
-    info: 'border-blue-500/50',
+    info: 'border-blue-500/60',
     delay: 'border-amber-500/60',
-    missing: 'border-rose-500/70',
-    delivered: 'border-emerald-500/60',
-    reroute: 'border-violet-500/60'
+    missing: 'border-red-500/70',
+    delivered: 'border-green-500/60',
+    reroute: 'border-purple-500/60'
   };
 
   DM.UI = {
@@ -77,12 +77,12 @@
         : 'Telemetry: PAUSED';
 
       document.getElementById('liveBadge').className = running
-        ? 'flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-medium'
+        ? 'flex items-center gap-2 px-3 py-1.5 rounded-lg bg-green-500/10 border border-green-500/30 text-green-400 text-xs font-medium'
         : 'flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-400 text-xs font-medium';
 
       document.getElementById('livePing').classList.toggle('hidden', !running);
       document.getElementById('liveDot').className = running
-        ? 'relative inline-flex rounded-full h-2 w-2 bg-emerald-500'
+        ? 'relative inline-flex rounded-full h-2 w-2 bg-green-500'
         : 'relative inline-flex rounded-full h-2 w-2 bg-slate-500';
 
       document.getElementById('pauseIcon').classList.toggle('hidden', !running);
@@ -158,17 +158,17 @@
           const isDone = s.status === 'Delivered';
           const hbAgeSec = Math.max(0, Math.round((now - (s.lastHeartbeat || now)) / 1000));
           const hbBadge = isDone
-            ? '<span class="text-emerald-400">Arrived</span>'
+            ? '<span class="text-green-400">Arrived</span>'
             : s.heartbeatLost
-              ? `<span class="text-rose-400 font-semibold">TIMEOUT (${hbAgeSec}s)</span>`
-              : `<span class="text-sky-300">${s.lat}, ${s.lng} · ${s.speedMph} mph</span>`;
+              ? `<span class="text-red-400 font-semibold">TIMEOUT (${hbAgeSec}s)</span>`
+              : `<span class="text-blue-300">${s.lat}, ${s.lng} · ${s.speedMph} mph</span>`;
 
           return `
-            <tr class="hover:bg-slate-800/40 transition">
-              <td class="py-3 px-4 font-mono font-bold text-white whitespace-nowrap">${s.id}</td>
+            <tr class="hover:bg-slate-700/40 transition">
+              <td class="py-3 px-4 font-mono tabular-nums font-bold text-white whitespace-nowrap">${s.id}</td>
               <td class="py-3 px-4 text-slate-200 whitespace-nowrap">
                 <div>${s.cargo}</div>
-                <div class="text-[10px] font-mono text-slate-400 mt-0.5">${hbBadge}</div>
+                <div class="text-[10px] font-mono tabular-nums text-slate-400 mt-0.5">${hbBadge}</div>
               </td>
               <td class="py-3 px-4 whitespace-nowrap">
                 <span class="text-slate-300">${nodes[s.origin].name}</span>
@@ -178,10 +178,10 @@
               <td class="py-3 px-4 text-slate-300 whitespace-nowrap">${s.carrier}</td>
               <td class="py-3 px-4 min-w-[140px]">
                 <div class="flex items-center justify-between text-[11px] mb-1">
-                  <span class="text-slate-300 font-medium">${pct}%</span>
-                  <span class="${s.status === 'Missing Anomaly' ? 'text-rose-400 font-semibold' : 'text-slate-400'}">${s.eta}</span>
+                  <span class="font-mono tabular-nums text-slate-300 font-medium">${pct}%</span>
+                  <span class="${s.status === 'Missing Anomaly' ? 'text-red-400 font-semibold' : 'text-slate-400'}">${s.eta}</span>
                 </div>
-                <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                <div class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden">
                   <div class="h-full transition-all duration-300" style="width:${pct}%; background-color:${st.hex};"></div>
                 </div>
               </td>
@@ -191,23 +191,23 @@
                   ${s.status}
                 </span>
               </td>
-              <td class="py-3 px-4 font-mono text-[11px] text-slate-400 whitespace-nowrap">${s.lastUpdate}</td>
+              <td class="py-3 px-4 font-mono tabular-nums text-[11px] text-slate-400 whitespace-nowrap">${s.lastUpdate}</td>
               <td class="py-3 px-4 text-right whitespace-nowrap">
                 <div class="inline-flex items-center gap-1">
-                  <button data-track-id="${s.id}" title="Open Live Tracking" class="track-btn px-2 py-1 rounded bg-sky-500/15 hover:bg-sky-500/30 border border-sky-500/30 text-sky-300 text-[10px] font-semibold transition">Track</button>
+                  <button data-track-id="${s.id}" title="Open Live Tracking" class="track-btn px-2 py-1 rounded bg-blue-500/15 hover:bg-blue-500/30 border border-blue-500/30 text-blue-300 text-[10px] font-semibold transition">Track</button>
                   ${
                     !isDone
                       ? `
                     ${
                       s.status === 'Missing Anomaly'
-                        ? `<button data-action="ping" data-id="${s.id}" title="Ping GPS Signal" class="action-btn px-2 py-1 rounded bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-500/40 text-cyan-200 text-[10px] font-semibold transition">Ping GPS</button>`
+                        ? `<button data-action="ping" data-id="${s.id}" title="Ping GPS Signal" class="action-btn px-2 py-1 rounded bg-blue-500/20 hover:bg-blue-500/35 border border-blue-500/40 text-blue-200 text-[10px] font-semibold transition">Ping GPS</button>`
                         : `<button data-action="delay" data-id="${s.id}" title="Mark Delayed" class="action-btn px-2 py-1 rounded bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/30 text-amber-300 text-[10px] font-semibold transition">Delay</button>`
                     }
-                    <button data-action="missing" data-id="${s.id}" title="Flag Missing Anomaly" class="action-btn px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 text-[10px] font-semibold transition">Missing</button>
-                    <button data-action="reroute" data-id="${s.id}" title="Reroute Shipment" class="action-btn px-2 py-1 rounded bg-violet-500/15 hover:bg-violet-500/30 border border-violet-500/30 text-violet-300 text-[10px] font-semibold transition">Reroute</button>
-                    <button data-action="deliver" data-id="${s.id}" title="Mark Delivered" class="action-btn px-2 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/30 border border-emerald-500/30 text-emerald-300 text-[10px] font-semibold transition">Deliver</button>
+                    <button data-action="missing" data-id="${s.id}" title="Flag Missing Anomaly" class="action-btn px-2 py-1 rounded bg-red-500/15 hover:bg-red-500/30 border border-red-500/30 text-red-300 text-[10px] font-semibold transition">Missing</button>
+                    <button data-action="reroute" data-id="${s.id}" title="Reroute Shipment" class="action-btn px-2 py-1 rounded bg-purple-500/15 hover:bg-purple-500/30 border border-purple-500/30 text-purple-300 text-[10px] font-semibold transition">Reroute</button>
+                    <button data-action="deliver" data-id="${s.id}" title="Mark Delivered" class="action-btn px-2 py-1 rounded bg-green-500/15 hover:bg-green-500/30 border border-green-500/30 text-green-300 text-[10px] font-semibold transition">Deliver</button>
                   `
-                      : `<span class="text-[11px] text-emerald-400 font-medium ml-1">Verified ✓</span>`
+                      : `<span class="text-[11px] text-green-400 font-medium ml-1">Verified ✓</span>`
                   }
                 </div>
               </td>
@@ -273,22 +273,22 @@
       document.getElementById('drawerSpeed').textContent = `${s.speedMph} mph`;
       document.getElementById('drawerHeading').textContent = s.heading || 'N/A';
       document.getElementById('drawerHeartbeat').innerHTML = isDone
-        ? '<span class="text-emerald-400">Trip Complete</span>'
+        ? '<span class="text-green-400">Trip Complete</span>'
         : s.heartbeatLost
-          ? `<span class="text-rose-400 font-bold">TIMEOUT (${hbAgeSec}s)</span>`
-          : `<span class="text-emerald-400">Healthy (${hbAgeSec}s ago)</span>`;
+          ? `<span class="text-red-400 font-bold tabular-nums">TIMEOUT (${hbAgeSec}s)</span>`
+          : `<span class="text-green-400 tabular-nums">Healthy (${hbAgeSec}s ago)</span>`;
       document.getElementById('drawerProgressLabel').textContent = `${pct}% · ETA ${s.eta}`;
       document.getElementById('drawerProgressBar').style.width = `${pct}%`;
       document.getElementById('drawerProgressBar').style.backgroundColor = st.hex;
 
       const actionsEl = document.getElementById('drawerActions');
       actionsEl.innerHTML = isDone
-        ? `<div class="text-xs text-emerald-400 font-semibold">Shipment delivered and stock updated at ${nodes[s.dest].name}.</div>`
+        ? `<div class="text-xs text-green-400 font-semibold">Shipment delivered and stock updated at ${nodes[s.dest].name}.</div>`
         : `
-          <button data-drawer-action="ping" class="px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-200 text-[11px] font-semibold transition">Ping GPS</button>
+          <button data-drawer-action="ping" class="px-2.5 py-1.5 rounded-lg bg-blue-500/20 hover:bg-blue-500/30 border border-blue-500/40 text-blue-200 text-[11px] font-semibold transition">Ping GPS</button>
           <button data-drawer-action="delay" class="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/30 text-amber-300 text-[11px] font-semibold transition">Delay</button>
-          <button data-drawer-action="reroute" class="px-2.5 py-1.5 rounded-lg bg-violet-500/15 hover:bg-violet-500/30 border border-violet-500/30 text-violet-300 text-[11px] font-semibold transition">Reroute</button>
-          <button data-drawer-action="deliver" class="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/30 border border-emerald-500/30 text-emerald-300 text-[11px] font-semibold transition">Deliver</button>
+          <button data-drawer-action="reroute" class="px-2.5 py-1.5 rounded-lg bg-purple-500/15 hover:bg-purple-500/30 border border-purple-500/30 text-purple-300 text-[11px] font-semibold transition">Reroute</button>
+          <button data-drawer-action="deliver" class="px-2.5 py-1.5 rounded-lg bg-green-500/15 hover:bg-green-500/30 border border-green-500/30 text-green-300 text-[11px] font-semibold transition">Deliver</button>
         `;
 
       actionsEl.querySelectorAll('[data-drawer-action]').forEach((btn) => {
@@ -325,19 +325,19 @@
         .map((n) => {
           const pct = Math.round((n.stock / n.capacity) * 100);
           const isLow = pct < 35;
-          const barColor = isLow ? 'bg-amber-400' : pct > 75 ? 'bg-emerald-400' : 'bg-blue-500';
+          const barColor = isLow ? 'bg-amber-500' : pct > 75 ? 'bg-green-500' : 'bg-blue-500';
           return `
-            <div class="bg-slate-950/70 border ${isLow ? 'border-amber-500/40' : 'border-slate-800'} rounded-lg p-3">
+            <div class="bg-slate-900 border ${isLow ? 'border-amber-500/50' : 'border-slate-700'} rounded-lg p-3">
               <div class="flex items-center justify-between">
-                <span class="text-xs font-semibold text-white">${n.id === 'central' ? 'Nagpur Hub' : n.name}</span>
-                <span class="text-[10px] font-mono ${isLow ? 'text-amber-400 font-bold' : 'text-slate-400'}">${pct}%</span>
+                <span class="text-xs font-semibold text-white">${n.name === 'Central Warehouse' ? 'Central WH' : n.name}</span>
+                <span class="text-[10px] font-mono tabular-nums ${isLow ? 'text-amber-400 font-bold' : 'text-slate-400'}">${pct}%</span>
               </div>
               <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden mt-2">
                 <div class="h-full ${barColor} transition-all duration-300" style="width:${pct}%"></div>
               </div>
-              <div class="flex items-center justify-between text-[10px] text-slate-400 mt-1.5">
+              <div class="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-400 mt-1.5">
                 <span>${n.stock.toLocaleString()} rm</span>
-                <span>${isLow ? 'LOW STOCK' : 'OK'}</span>
+                <span class="font-sans">${isLow ? 'LOW STOCK' : 'OK'}</span>
               </div>
             </div>
           `;

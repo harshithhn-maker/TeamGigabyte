@@ -16,76 +16,74 @@
   DM.HEARTBEAT_TIMEOUT_MS = 12000;
 
   DM.MAP_CONFIG = {
-    defaultMode: 'geo', // 'geo' (CARTO) | 'svg' (Topology)
-    cartoTileUrl:
-      'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=cb1_5rle_1_014309ef2b014111225a4563',
+    defaultMode: 'geo', // 'geo' (OpenStreetMap) | 'svg' (Topology)
+    tileUrl: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
     fallbackTileUrls: [
-      'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
-      'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+      'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png'
     ],
-    cartoAttribution:
-      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
-    initialCenter: [21.5, 79.5],
-    initialZoom: 5
+    attribution:
+      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    initialCenter: [41.7, -73.8],
+    initialZoom: 7
   };
 
   DM.NETWORK_NODES = {
     central: {
       id: 'central',
-      name: 'Central Warehouse (Nagpur)',
-      short: 'NGP-WH',
+      name: 'Central Warehouse',
+      short: 'HQ-WH',
       x: 400,
       y: 195,
-      lat: 21.1458,
-      lng: 79.0882,
+      lat: 40.6084,
+      lng: -75.4902,
       stock: 4200,
       capacity: 5000,
       role: 'Distribution Hub'
     },
-    delhi: {
-      id: 'delhi',
-      name: 'Delhi NCR',
-      short: 'DEL',
-      x: 360,
-      y: 72,
-      lat: 28.6139,
-      lng: 77.2090,
+    scranton: {
+      id: 'scranton',
+      name: 'Scranton',
+      short: 'SCR',
+      x: 180,
+      y: 115,
+      lat: 41.4090,
+      lng: -75.6624,
       stock: 1150,
       capacity: 2000,
       role: 'Regional Branch'
     },
-    mumbai: {
-      id: 'mumbai',
-      name: 'Mumbai',
-      short: 'BOM',
-      x: 215,
-      y: 230,
-      lat: 19.0760,
-      lng: 72.8777,
+    utica: {
+      id: 'utica',
+      name: 'Utica',
+      short: 'UTC',
+      x: 210,
+      y: 295,
+      lat: 43.1009,
+      lng: -75.2327,
       stock: 680,
       capacity: 1600,
       role: 'Regional Branch'
     },
-    bengaluru: {
-      id: 'bengaluru',
-      name: 'Bengaluru',
-      short: 'BLR',
-      x: 355,
-      y: 325,
-      lat: 12.9716,
-      lng: 77.5946,
+    stamford: {
+      id: 'stamford',
+      name: 'Stamford',
+      short: 'STM',
+      x: 635,
+      y: 285,
+      lat: 41.0534,
+      lng: -73.5387,
       stock: 1420,
       capacity: 2000,
       role: 'Regional Branch'
     },
-    kolkata: {
-      id: 'kolkata',
-      name: 'Kolkata',
-      short: 'CCU',
-      x: 590,
-      y: 175,
-      lat: 22.5726,
-      lng: 88.3639,
+    nashua: {
+      id: 'nashua',
+      name: 'Nashua',
+      short: 'NSH',
+      x: 615,
+      y: 95,
+      lat: 42.7654,
+      lng: -71.4676,
       stock: 490,
       capacity: 1500,
       role: 'Regional Branch'
@@ -95,7 +93,7 @@
   DM.computeGeoPosition = function computeGeoPosition(originId, destId, progress) {
     const n1 = DM.NETWORK_NODES[originId];
     const n2 = DM.NETWORK_NODES[destId];
-    if (!n1 || !n2) return { lat: 21.1458, lng: 79.0882 };
+    if (!n1 || !n2) return { lat: 41.409, lng: -75.6624 };
     const t = Math.max(0, Math.min(1, progress));
     return {
       lat: Number((n1.lat + (n2.lat - n1.lat) * t).toFixed(4)),
@@ -121,14 +119,14 @@
   };
 
   DM.NETWORK_EDGES = [
-    ['central', 'delhi'],
-    ['central', 'mumbai'],
-    ['central', 'bengaluru'],
-    ['central', 'kolkata'],
-    ['delhi', 'mumbai'],
-    ['delhi', 'kolkata'],
-    ['kolkata', 'bengaluru'],
-    ['mumbai', 'bengaluru']
+    ['central', 'scranton'],
+    ['central', 'utica'],
+    ['central', 'stamford'],
+    ['central', 'nashua'],
+    ['scranton', 'utica'],
+    ['scranton', 'nashua'],
+    ['nashua', 'stamford'],
+    ['utica', 'stamford']
   ];
 
   DM.STATUS_LIST = [
@@ -143,11 +141,11 @@
 
   DM.STATUS_STYLES = {
     'Scheduled':       { bg: 'bg-slate-500/20',   text: 'text-slate-300',   border: 'border-slate-500/40',   hex: '#94a3b8' },
-    'In Transit':      { bg: 'bg-blue-500/20',    text: 'text-blue-300',    border: 'border-blue-500/40',    hex: '#3b82f6' },
-    'Delayed':         { bg: 'bg-amber-500/20',   text: 'text-amber-300',   border: 'border-amber-500/40',   hex: '#f59e0b' },
-    'Missing Anomaly': { bg: 'bg-rose-500/20',    text: 'text-rose-300',    border: 'border-rose-500/50',    hex: '#f43f5e' },
-    'Rerouted':        { bg: 'bg-violet-500/20',  text: 'text-violet-300',  border: 'border-violet-500/40',  hex: '#a78bfa' },
-    'Delivered':       { bg: 'bg-emerald-500/20', text: 'text-emerald-300', border: 'border-emerald-500/40', hex: '#10b981' }
+    'In Transit':      { bg: 'bg-blue-500/20',    text: 'text-blue-400',    border: 'border-blue-500/40',    hex: '#3b82f6' },
+    'Delayed':         { bg: 'bg-amber-500/20',   text: 'text-amber-400',   border: 'border-amber-500/40',   hex: '#f59e0b' },
+    'Missing Anomaly': { bg: 'bg-red-500/20',     text: 'text-red-400',     border: 'border-red-500/50',     hex: '#ef4444' },
+    'Rerouted':        { bg: 'bg-purple-500/20',  text: 'text-purple-400',  border: 'border-purple-500/40',  hex: '#a855f7' },
+    'Delivered':       { bg: 'bg-green-500/20',   text: 'text-green-400',   border: 'border-green-500/40',   hex: '#22c55e' }
   };
 
   function enrichInitialShipment(s) {
@@ -183,7 +181,7 @@
       cargo: '500 Reams A4 Standard',
       qty: 500,
       origin: 'central',
-      dest: 'delhi',
+      dest: 'scranton',
       carrier: 'Dunder Fleet Express',
       status: 'In Transit',
       progress: 0.42,
@@ -195,8 +193,8 @@
       cargo: '750 Reams Letter Gloss',
       qty: 750,
       origin: 'central',
-      dest: 'kolkata',
-      carrier: 'Deccan Paper Haulers',
+      dest: 'nashua',
+      carrier: 'Northeast Paper Haulers',
       status: 'Delayed',
       progress: 0.65,
       eta: '2h 40m (+45m)',
@@ -206,9 +204,9 @@
       id: 'DM-103',
       cargo: '300 Reams Cardstock Pro',
       qty: 300,
-      origin: 'delhi',
-      dest: 'mumbai',
-      carrier: 'Western Freight Co.',
+      origin: 'scranton',
+      dest: 'utica',
+      carrier: 'Keystone Freight Co.',
       status: 'Missing Anomaly',
       progress: 0.51,
       eta: 'UNKNOWN (GPS Lost)',
@@ -219,8 +217,8 @@
       cargo: '600 Reams Recycled Eco',
       qty: 600,
       origin: 'central',
-      dest: 'bengaluru',
-      carrier: 'Bharat Logistics',
+      dest: 'stamford',
+      carrier: 'Penn-Star Logistics',
       status: 'In Transit',
       progress: 0.25,
       eta: '1h 50m',
@@ -230,8 +228,8 @@
       id: 'DM-105',
       cargo: '450 Reams A4 Standard',
       qty: 450,
-      origin: 'bengaluru',
-      dest: 'kolkata',
+      origin: 'stamford',
+      dest: 'nashua',
       carrier: 'Dunder Fleet Express',
       status: 'Rerouted',
       progress: 0.72,
@@ -242,9 +240,9 @@
       id: 'DM-106',
       cargo: '400 Reams Letter Gloss',
       qty: 400,
-      origin: 'mumbai',
+      origin: 'utica',
       dest: 'central',
-      carrier: 'Western Freight Co.',
+      carrier: 'Keystone Freight Co.',
       status: 'Delivered',
       progress: 1.0,
       eta: 'Arrived',

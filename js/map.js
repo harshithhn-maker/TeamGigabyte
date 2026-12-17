@@ -68,7 +68,7 @@
     const pct = Math.round((n.stock / n.capacity) * 100);
     const isLow = pct < 35;
     const isHub = n.id === 'central';
-    const ringColor = isHub ? '#6366f1' : isLow ? '#f59e0b' : '#38bdf8';
+    const ringColor = isHub ? '#3b82f6' : isLow ? '#f59e0b' : '#22c55e';
     const size = isHub ? 20 : 14;
     return `
       <div style="position:relative;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;pointer-events:auto;cursor:pointer;">
@@ -106,17 +106,17 @@
     if (!container) return false;
 
     const cfg = DM.MAP_CONFIG || {};
-    const tileCandidates = [cfg.cartoTileUrl, ...(cfg.fallbackTileUrls || [])].filter(Boolean);
+    const tileCandidates = [cfg.tileUrl, ...(cfg.fallbackTileUrls || [])].filter(Boolean);
     let tileIndex = 0;
 
     leafletMap = global.L.map(container, {
-      center: cfg.initialCenter || [21.5, 79.5],
-      zoom: cfg.initialZoom || 5,
+      center: cfg.initialCenter || [41.7, -73.8],
+      zoom: cfg.initialZoom || 7,
       zoomControl: true
     });
 
     const tileLayer = global.L.tileLayer(tileCandidates[0], {
-      attribution: cfg.cartoAttribution || '',
+      attribution: cfg.attribution || '',
       maxZoom: 19
     });
 
@@ -184,7 +184,7 @@
           s.status === 'Delayed' &&
           ((s.origin === a && s.dest === b) || (s.origin === b && s.dest === a))
       );
-      const color = hasMissing ? '#f43f5e' : hasDelayed ? '#f59e0b' : '#475569';
+      const color = hasMissing ? '#ef4444' : hasDelayed ? '#f59e0b' : '#334155';
       const weight = hasMissing || hasDelayed ? 3 : 2;
       const dashArray = hasMissing || hasDelayed ? '6 6' : null;
 
@@ -284,7 +284,7 @@
             s.status === 'Delayed' &&
             ((s.origin === a && s.dest === b) || (s.origin === b && s.dest === a))
         );
-        const stroke = hasMissing ? '#f43f5e' : hasDelayed ? '#f59e0b' : '#334155';
+        const stroke = hasMissing ? '#ef4444' : hasDelayed ? '#f59e0b' : '#334155';
         const width = hasMissing || hasDelayed ? '2.5' : '1.75';
         const cls = hasMissing || hasDelayed ? 'route-animated' : '';
         return `<line x1="${n1.x}" y1="${n1.y}" x2="${n2.x}" y2="${n2.y}" stroke="${stroke}" stroke-width="${width}" stroke-opacity="0.75" class="${cls}" />`;
@@ -310,7 +310,7 @@
         const pct = Math.round((n.stock / n.capacity) * 100);
         const isLow = pct < 35;
         const isHub = n.id === 'central';
-        const ringColor = isHub ? '#6366f1' : isLow ? '#f59e0b' : '#38bdf8';
+        const ringColor = isHub ? '#3b82f6' : isLow ? '#f59e0b' : '#22c55e';
         return `
           <g class="cursor-pointer node-item" data-node="${n.id}" transform="translate(${n.x}, ${n.y})">
             <circle r="${isHub ? 22 : 16}" fill="#0f172a" stroke="${ringColor}" stroke-width="${isHub ? 3 : 2}" />

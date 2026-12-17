@@ -37,29 +37,34 @@ function requestJson(baseUrl, method, path, body) {
   });
 }
 
-test('MAP_CONFIG provides valid CARTO raster tile template and India network nodes', () => {
-  const { MAP_CONFIG, NETWORK_NODES } = globalThis.DM;
+test('MAP_CONFIG provides keyless OpenStreetMap tile template, Northeast US nodes, and strict semantic colors', () => {
+  const { MAP_CONFIG, NETWORK_NODES, STATUS_STYLES } = globalThis.DM;
   assert.ok(MAP_CONFIG);
-  assert.match(MAP_CONFIG.cartoTileUrl, /^https:\/\/basemaps\.cartocdn\.com\/rastertiles\/voyager\/\{z\}\/\{x\}\/\{y\}\.png\?key=/);
+  assert.equal(MAP_CONFIG.tileUrl, 'https://tile.openstreetmap.org/{z}/{x}/{y}.png');
   assert.equal(MAP_CONFIG.initialCenter.length, 2);
-  assert.deepEqual(Object.keys(NETWORK_NODES), ['central', 'delhi', 'mumbai', 'bengaluru', 'kolkata']);
+  assert.deepEqual(Object.keys(NETWORK_NODES), ['central', 'scranton', 'utica', 'stamford', 'nashua']);
   for (const node of Object.values(NETWORK_NODES)) {
-    assert.ok(node.lat >= 8 && node.lat <= 35, `Expected Indian latitude for ${node.name}`);
-    assert.ok(node.lng >= 68 && node.lng <= 97, `Expected Indian longitude for ${node.name}`);
+    assert.ok(node.lat >= 40 && node.lat <= 44, `Expected Northeast US latitude for ${node.name}`);
+    assert.ok(node.lng >= -76 && node.lng <= -71, `Expected Northeast US longitude for ${node.name}`);
   }
+  assert.equal(STATUS_STYLES['In Transit'].hex, '#3b82f6');
+  assert.equal(STATUS_STYLES['Delivered'].hex, '#22c55e');
+  assert.equal(STATUS_STYLES['Delayed'].hex, '#f59e0b');
+  assert.equal(STATUS_STYLES['Missing Anomaly'].hex, '#ef4444');
+  assert.equal(STATUS_STYLES['Rerouted'].hex, '#a855f7');
 });
 
 test('computeGeoPosition interpolates coordinates and computeHeading returns compass bearing', () => {
   const DM = globalThis.DM;
-  const start = DM.computeGeoPosition('central', 'delhi', 0);
-  const end = DM.computeGeoPosition('central', 'delhi', 1);
-  const mid = DM.computeGeoPosition('central', 'delhi', 0.5);
+  const start = DM.computeGeoPosition('central', 'scranton', 0);
+  const end = DM.computeGeoPosition('central', 'scranton', 1);
+  const mid = DM.computeGeoPosition('central', 'scranton', 0.5);
 
   assert.equal(start.lat, DM.NETWORK_NODES.central.lat);
-  assert.equal(end.lat, DM.NETWORK_NODES.delhi.lat);
+  assert.equal(end.lat, DM.NETWORK_NODES.scranton.lat);
   assert.ok(mid.lat > start.lat && mid.lat < end.lat);
 
-  const heading = DM.computeHeading('central', 'kolkata');
+  const heading = DM.computeHeading('central', 'nashua');
   assert.match(heading, /^(N|NE|E|SE|S|SW|W|NW)\s+\d+°$/);
 });
 
@@ -121,7 +126,7 @@ test('SSE telemetry server streams snapshots and handles shipment dispatch/actio
   // 3. Dispatch a new shipment via POST /api/shipments
   const dispatchRes = await requestJson(baseUrl, 'POST', '/api/shipments', {
     origin: 'central',
-    dest: 'kolkata',
+    dest: 'nashua',
     qty: 250,
     paperType: 'Recycled Eco',
     carrier: 'Dunder Fleet Express'

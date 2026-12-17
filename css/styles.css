@@ -1,13 +1,32 @@
-/* Dunder Mifflin Supply Chain Command Center — Styles */
+/* Dunder Mifflin Supply Chain Command Center — Operational Dark Theme */
 :root {
   color-scheme: dark;
+  --cc-canvas: #0f172a;
+  --cc-card: #1e293b;
+  --cc-border: #334155;
+  --cc-blue: #3b82f6;
+  --cc-green: #22c55e;
+  --cc-amber: #f59e0b;
+  --cc-red: #ef4444;
+  --cc-purple: #a855f7;
 }
 
 body {
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-  background-color: #0b1120;
+  background-color: var(--cc-canvas);
   color: #e2e8f0;
   overflow-x: hidden;
+}
+
+/* Tabular numbers for zero-jitter live telemetry metrics */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Elevated Command Center surface overrides */
+.cc-card {
+  background-color: var(--cc-card);
+  border-color: var(--cc-border);
 }
 
 /* Animated dashed route lines */
@@ -93,7 +112,7 @@ body {
   transition: transform 0.85s linear;
 }
 
-/* Smooth real-time GPS marker interpolation on CARTO Leaflet map */
+/* Smooth real-time GPS marker interpolation on OpenStreetMap Leaflet map */
 .leaflet-marker-icon.dm-leaflet-shipment {
   transition: transform 0.85s linear;
 }
@@ -103,18 +122,16 @@ body {
   border: none;
 }
 
-.dm-carto-container .leaflet-tile-pane {
-  filter: brightness(0.92) contrast(1.04);
+.dm-osm-container .leaflet-tile-pane {
+  filter: invert(92%) hue-rotate(180deg) brightness(0.95) contrast(0.92);
 }
 
-.dm-carto-container .leaflet-control-attribution {
-  background: rgba(15, 23, 42, 0.82) !important;
+.dm-osm-container .leaflet-control-attribution {
+  background: rgba(15, 23, 42, 0.85) !important;
   color: #94a3b8 !important;
   font-size: 10px !important;
 }
 
-.dm-carto-container .leaflet-control-attribution a {
-  color: #60a5fa !important;
+.dm-osm-container .leaflet-control-attribution a {
+  color: #3b82f6 !important;
 }
-
-
