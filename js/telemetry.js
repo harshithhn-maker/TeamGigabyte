@@ -53,6 +53,7 @@
       this.stopLocalFallback();
       if (this.eventSource) {
         this.eventSource.close();
+        this.eventSource = null;
       }
 
       const es = new EventSource('/api/stream');
@@ -82,10 +83,12 @@
       es.addEventListener('tick', handlePayload);
 
       es.onerror = () => {
-        if (this.mode !== 'local') {
-          this.setMode('local');
-          this.startLocalFallback();
+        // Always close broken EventSource and switch cleanly to local fallback
+        if (this.eventSource) {
+          this.eventSource.close();
+          this.eventSource = null;
         }
+        this.startLocalFallback();
       };
     },
 
@@ -150,6 +153,22 @@
       return { shipment: created };
     },
 
+    async setManualStatus(id, status, cityId) {
+      if (this.mode === 'sse') {
+        return this.postJson(`/api/shipments/${encodeURIComponent(id)}/status`, { status, cityId });
+      }
+      const s = DM.AppState.setManualStatus(id, status, cityId);
+      if (!s) throw new Error(`Shipment ${id} not found.`);
+      const cityLabel = cityId && DM.AppState.nodes[cityId] ? ` at ${DM.AppState.nodes[cityId].name}` : '';
+      DM.AppState.addLog(`<strong>${s.id}</strong> updated to <b>${s.status}</b>${cityLabel}.`, 'info');
+      this.broadcastLocalSnapshot();
+      if (this.onToast) {
+        this.onToast('Status Updated', `${s.id} → ${s.status}${cityLabel}.`, 'info');
+      }
+      if (this.onUpdate) this.onUpdate();
+      return { shipment: s };
+    },
+
     async sendShipmentAction(id, action) {
       if (this.mode === 'sse') {
         return this.postJson(`/api/shipments/${encodeURIComponent(id)}/action`, { action });
@@ -163,6 +182,9 @@
       } else if (action === 'missing') {
         DM.AppState.addLog(`ALERT: <strong>${s.id}</strong> flagged as <b>Missing Anomaly</b>! Telemetry signal lost.`, 'missing');
         if (this.onToast) this.onToast('Missing Paper Anomaly!', `${s.id} stopped reporting telemetry.`, 'missing');
+      } else if (action === 'drop_heartbeat') {
+        DM.AppState.addLog(`WARN: <strong>${s.id}</strong> entered GPS dead-zone (watchdog countdown started).`, 'delay');
+        if (this.onToast) this.onToast('GPS Dead-Zone', `${s.id} stopped sending heartbeats (12s watchdog active).`, 'delay');
       } else if (action === 'reroute') {
         DM.AppState.addLog(`<strong>${s.id}</strong> <b>Rerouted</b> via optimized backup corridor (+18kg CO₂ saved).`, 'reroute');
         if (this.onToast) this.onToast('Shipment Rerouted', `${s.id} assigned to optimal alternate path.`, 'reroute');
@@ -192,7 +214,9 @@
         return null;
       }
       const target = candidates[Math.floor(Math.random() * candidates.length)];
-      return this.sendShipmentAction(target.id, Math.random() > 0.45 ? 'missing' : 'delay');
+      const roll = Math.random();
+      const action = roll > 0.65 ? 'missing' : roll > 0.35 ? 'drop_heartbeat' : 'delay';
+      return this.sendShipmentAction(target.id, action);
     },
 
     async toggleSimulation() {
@@ -220,6 +244,18 @@
       this.broadcastLocalSnapshot();
       if (this.onUpdate) this.onUpdate();
       return {};
+    },
+
+    async resetDemo() {
+      if (this.mode === 'sse') {
+        return this.postJson('/api/reset');
+      }
+      DM.AppState.reset();
+      DM.AppState.addLog('Demo state reset to baseline Karnataka network.', 'info');
+      this.broadcastLocalSnapshot();
+      if (this.onToast) this.onToast('Demo Reset', 'Restored initial shipments and stock levels.', 'info');
+      if (this.onUpdate) this.onUpdate();
+      return { snapshot: DM.AppState.getSnapshot() };
     }
   };
 })(window);

@@ -21,11 +21,14 @@ function createTelemetryServer(options = {}) {
   const AppState = DM.AppState;
 
   // Reset initial boot logs once if empty
-  if (AppState.logs.length === 0) {
-    AppState.addLog('Command Center initialized (Real-Time SSE Telemetry Engine).', 'info');
-    AppState.addLog('ALERT: <strong>DM-103</strong> missing telemetry detected between Mangaluru & Hubballi.', 'missing');
-    AppState.addLog('<strong>DM-102</strong> delayed en route to Kalaburagi (+45m supplier lag).', 'delay');
+  function seedBootLogs() {
+    if (AppState.logs.length === 0) {
+      AppState.addLog('Command Center initialized (Real-Time SSE Telemetry Engine).', 'info');
+      AppState.addLog('ALERT: <strong>DM-103</strong> missing telemetry detected between Mangaluru & Hubballi.', 'missing');
+      AppState.addLog('<strong>DM-102</strong> delayed en route to Kalaburagi (+45m supplier lag).', 'delay');
+    }
   }
+  seedBootLogs();
 
   const sseClients = new Set();
 
@@ -90,6 +93,12 @@ function createTelemetryServer(options = {}) {
         'missing'
       );
       toast = { title: 'Missing Paper Anomaly!', message: `${s.id} stopped reporting telemetry.`, type: 'missing' };
+    } else if (action === 'drop_heartbeat') {
+      AppState.addLog(
+        `WARN: <strong>${s.id}</strong> entered GPS dead-zone (12s watchdog countdown started).`,
+        'delay'
+      );
+      toast = { title: 'GPS Dead-Zone', message: `${s.id} stopped sending heartbeats.`, type: 'delay' };
     } else if (action === 'reroute') {
       AppState.addLog(
         `<strong>${s.id}</strong> <b>Rerouted</b> via optimized backup corridor (+18kg CO₂ saved).`,
@@ -180,17 +189,23 @@ function createTelemetryServer(options = {}) {
     if (req.method === 'POST' && urlPath === '/api/shipments') {
       try {
         const body = await readJsonBody(req);
-        const { origin, dest, qty, paperType, carrier } = body;
+        const { origin, dest, qty, paperType, carrier, expectedDelivery } = body;
         if (!origin || !dest || origin === dest || !AppState.nodes[origin] || !AppState.nodes[dest]) {
           return sendJson(res, 400, { error: 'Origin and destination branches must be valid and distinct.' });
         }
         const parsedQty = Math.max(50, Math.min(5000, parseInt(qty, 10) || 400));
+        if (parsedQty > AppState.nodes[origin].stock) {
+          return sendJson(res, 400, {
+            error: `Insufficient stock at ${AppState.nodes[origin].name}: requested ${parsedQty} reams, available ${AppState.nodes[origin].stock} reams.`
+          });
+        }
         const created = AppState.addShipment({
           origin,
           dest,
           qty: parsedQty,
           paperType: paperType || 'A4 Standard',
-          carrier: carrier || 'Dunder Fleet Express'
+          carrier: carrier || 'Dunder Fleet Express',
+          expectedDelivery
         });
         AppState.addLog(
           `Dispatched <strong>${created.id}</strong> (${parsedQty} reams ${paperType || 'A4 Standard'}) from ${AppState.nodes[origin].name} to ${AppState.nodes[dest].name}.`,
@@ -209,12 +224,39 @@ function createTelemetryServer(options = {}) {
       }
     }
 
+    const statusMatch = urlPath.match(/^\/api\/shipments\/([^/]+)\/status$/);
+    if (req.method === 'POST' && statusMatch) {
+      try {
+        const shipmentId = decodeURIComponent(statusMatch[1]);
+        const body = await readJsonBody(req);
+        const allowedStatuses = new Set(DM.STATUS_LIST.filter((s) => s !== 'All'));
+        if (!allowedStatuses.has(body.status)) {
+          return sendJson(res, 400, { error: 'Invalid status value.' });
+        }
+        if (body.cityId && !AppState.nodes[body.cityId]) {
+          return sendJson(res, 400, { error: 'Invalid current city node.' });
+        }
+        const updated = AppState.setManualStatus(shipmentId, body.status, body.cityId || null);
+        if (!updated) {
+          return sendJson(res, 404, { error: `Shipment ${shipmentId} not found.` });
+        }
+        const cityLabel = body.cityId ? ` at ${AppState.nodes[body.cityId].name}` : '';
+        AppState.addLog(`<strong>${updated.id}</strong> updated to <b>${updated.status}</b>${cityLabel}.`, 'info');
+        const toast = { title: 'Status Updated', message: `${updated.id} → ${updated.status}${cityLabel}.`, type: 'info' };
+        const snapshot = AppState.getSnapshot();
+        broadcastSse('snapshot', { snapshot, toast });
+        return sendJson(res, 200, { shipment: updated, snapshot, toast });
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+    }
+
     const actionMatch = urlPath.match(/^\/api\/shipments\/([^/]+)\/action$/);
     if (req.method === 'POST' && actionMatch) {
       try {
         const shipmentId = decodeURIComponent(actionMatch[1]);
         const body = await readJsonBody(req);
-        const allowed = new Set(['delay', 'missing', 'reroute', 'deliver', 'ping']);
+        const allowed = new Set(['delay', 'missing', 'drop_heartbeat', 'reroute', 'deliver', 'ping']);
         if (!allowed.has(body.action)) {
           return sendJson(res, 400, { error: 'Unsupported shipment action.' });
         }
@@ -243,7 +285,8 @@ function createTelemetryServer(options = {}) {
         });
       }
       const target = candidates[Math.floor(Math.random() * candidates.length)];
-      const action = Math.random() > 0.45 ? 'missing' : 'delay';
+      const roll = Math.random();
+      const action = roll > 0.65 ? 'missing' : roll > 0.35 ? 'drop_heartbeat' : 'delay';
       const result = applyActionAndBroadcast(target.id, action);
       return sendJson(res, 200, result);
     }
@@ -267,6 +310,15 @@ function createTelemetryServer(options = {}) {
       const snapshot = AppState.getSnapshot();
       broadcastSse('snapshot', { snapshot });
       return sendJson(res, 200, { snapshot });
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/reset') {
+      AppState.reset();
+      seedBootLogs();
+      const snapshot = AppState.getSnapshot();
+      const toast = { title: 'Demo Reset', message: 'Restored initial shipments and stock levels.', type: 'info' };
+      broadcastSse('snapshot', { snapshot, toast });
+      return sendJson(res, 200, { snapshot, toast });
     }
 
     if (req.method === 'GET') {

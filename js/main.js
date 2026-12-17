@@ -27,6 +27,14 @@
     });
   });
 
+  document.getElementById('resetDemoBtn').addEventListener('click', () => {
+    UI.closeTrackingDrawer();
+    NetworkMap.closeInspector();
+    Telemetry.resetDemo().catch((err) => {
+      UI.showToast('Reset Error', err.message, 'missing');
+    });
+  });
+
   document.getElementById('clearLogBtn').addEventListener('click', () => {
     Telemetry.clearLogs().catch((err) => {
       UI.showToast('Log Error', err.message, 'missing');
@@ -41,6 +49,12 @@
     .getElementById('closeDrawerBtn')
     .addEventListener('click', () => UI.closeTrackingDrawer());
 
+  document.getElementById('drawerShipmentSelect').addEventListener('change', (e) => {
+    if (e.target.value) {
+      UI.openTrackingDrawer(e.target.value);
+    }
+  });
+
   document.getElementById('mapModeGeoBtn').addEventListener('click', () => {
     NetworkMap.setMode('geo');
   });
@@ -49,38 +63,46 @@
     NetworkMap.setMode('svg');
   });
 
-  // New Shipment Modal Bindings
+  // New Shipment Modal Bindings + Live Route Preview Map
   const modal = document.getElementById('newShipmentModal');
   const formError = document.getElementById('formError');
+  const formOrigin = document.getElementById('formOrigin');
+  const formDest = document.getElementById('formDest');
+  const formExpectedDate = document.getElementById('formExpectedDate');
+
+  if (formExpectedDate && !formExpectedDate.value) {
+    formExpectedDate.value = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  }
+
+  const refreshDispatchPreview = () => {
+    NetworkMap.renderDispatchPreview(formOrigin.value, formDest.value);
+  };
+
   const closeModal = () => {
     modal.classList.add('hidden');
     formError.classList.add('hidden');
   };
 
-  document
-    .getElementById('openModalBtn')
-    .addEventListener('click', () => modal.classList.remove('hidden'));
+  document.getElementById('openModalBtn').addEventListener('click', () => {
+    modal.classList.remove('hidden');
+    refreshDispatchPreview();
+  });
   document.getElementById('closeModalBtn').addEventListener('click', closeModal);
   document.getElementById('cancelModalBtn').addEventListener('click', closeModal);
   modal.addEventListener('click', (e) => {
     if (e.target === modal) closeModal();
   });
-
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      closeModal();
-      UI.closeTrackingDrawer();
-      NetworkMap.closeInspector();
-    }
-  });
+  formOrigin.addEventListener('change', refreshDispatchPreview);
+  formDest.addEventListener('change', refreshDispatchPreview);
 
   document.getElementById('newShipmentForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const origin = document.getElementById('formOrigin').value;
-    const dest = document.getElementById('formDest').value;
+    const origin = formOrigin.value;
+    const dest = formDest.value;
     const qty = parseInt(document.getElementById('formQty').value, 10) || 400;
     const paperType = document.getElementById('formPaperType').value;
     const carrier = document.getElementById('formCarrier').value;
+    const expectedDelivery = formExpectedDate.value;
 
     if (origin === dest) {
       formError.textContent = 'Origin and destination branches must be different.';
@@ -88,12 +110,74 @@
       return;
     }
 
+    const availableStock = AppState.nodes[origin]?.stock ?? 0;
+    if (qty > availableStock) {
+      formError.textContent = `Insufficient stock at ${AppState.nodes[origin].name} (${availableStock.toLocaleString()} reams available).`;
+      formError.classList.remove('hidden');
+      return;
+    }
+
     try {
-      await Telemetry.dispatchShipment({ origin, dest, qty, paperType, carrier });
+      await Telemetry.dispatchShipment({
+        origin,
+        dest,
+        qty,
+        paperType,
+        carrier,
+        expectedDelivery
+      });
       closeModal();
     } catch (err) {
       formError.textContent = err.message;
       formError.classList.remove('hidden');
+    }
+  });
+
+  // Update Status Modal Bindings (from Shipment, New status, Current city workflow)
+  const updateModal = document.getElementById('updateStatusModal');
+  const updateError = document.getElementById('updateFormError');
+  const closeUpdateModal = () => {
+    updateModal.classList.add('hidden');
+    updateError.classList.add('hidden');
+  };
+
+  document.getElementById('openUpdateModalBtn').addEventListener('click', () => {
+    UI.populateUpdateModalOptions();
+    updateModal.classList.remove('hidden');
+  });
+  document.getElementById('closeUpdateModalBtn').addEventListener('click', closeUpdateModal);
+  document.getElementById('cancelUpdateModalBtn').addEventListener('click', closeUpdateModal);
+  updateModal.addEventListener('click', (e) => {
+    if (e.target === updateModal) closeUpdateModal();
+  });
+
+  document.getElementById('updateStatusForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = document.getElementById('updateShipmentSelect').value;
+    const status = document.getElementById('updateStatusSelect').value;
+    const cityId = document.getElementById('updateCitySelect').value || null;
+
+    if (!id) {
+      updateError.textContent = 'Please select a shipment.';
+      updateError.classList.remove('hidden');
+      return;
+    }
+
+    try {
+      await Telemetry.setManualStatus(id, status, cityId);
+      closeUpdateModal();
+    } catch (err) {
+      updateError.textContent = err.message;
+      updateError.classList.remove('hidden');
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeModal();
+      closeUpdateModal();
+      UI.closeTrackingDrawer();
+      NetworkMap.closeInspector();
     }
   });
 

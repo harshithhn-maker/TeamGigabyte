@@ -62,6 +62,19 @@
           Inject Disruption
         </button>
 
+        <!-- Update Status Button -->
+        <button id="openUpdateModalBtn" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5 text-purple-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+          </svg>
+          Update Status
+        </button>
+
+        <!-- Reset Demo Button -->
+        <button id="resetDemoBtn" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-medium transition">
+          Reset Demo
+        </button>
+
         <!-- New Shipment Button -->
         <button id="openModalBtn" class="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-sm shadow-blue-900/50 transition flex items-center gap-1.5">
           <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
@@ -186,7 +199,7 @@
           </svg>
 
           <!-- Floating Inspector Card -->
-          <div id="mapInspector" class="hidden absolute bottom-3 left-3 z-[1000] max-w-xs w-full sm:w-72 bg-slate-900/95 backdrop-blur border border-slate-700 rounded-xl p-3 shadow-2xl">
+          <div id="mapInspector" class="hidden absolute bottom-3 left-3 z-[1000] max-w-xs w-full sm:w-72 bg-slate-800/95 backdrop-blur border border-slate-700 rounded-xl p-3 shadow-2xl">
             <div class="flex items-start justify-between gap-2">
               <div>
                 <div id="inspectorType" class="text-[10px] font-semibold uppercase tracking-wider text-blue-400">Details</div>
@@ -230,18 +243,18 @@
       <div class="overflow-x-auto">
         <table class="w-full text-left border-collapse">
           <thead>
-            <tr class="bg-slate-950/60 border-b border-slate-800 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            <tr class="bg-slate-900/80 border-b border-slate-700 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               <th class="py-3 px-4">ID</th>
               <th class="py-3 px-4">Cargo</th>
               <th class="py-3 px-4">Route (Origin → Dest)</th>
-              <th class="py-3 px-4">Carrier / Supplier</th>
+              <th class="py-3 px-4">Now At / Carrier</th>
               <th class="py-3 px-4">Progress / ETA</th>
               <th class="py-3 px-4">Status</th>
               <th class="py-3 px-4">Last Update</th>
               <th class="py-3 px-4 text-right">Actions</th>
             </tr>
           </thead>
-          <tbody id="shipmentTableBody" class="divide-y divide-slate-800/70 text-xs">
+          <tbody id="shipmentTableBody" class="divide-y divide-slate-700/60 text-xs">
             <!-- Populated by JS -->
           </tbody>
         </table>
@@ -300,16 +313,16 @@
 
   <!-- Create New Shipment Modal -->
   <div id="newShipmentModal" class="hidden fixed inset-0 z-[1200] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
-    <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
-      <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+    <div class="bg-slate-800 border border-slate-700 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+      <div class="px-5 py-4 border-b border-slate-700 flex items-center justify-between">
         <h3 class="text-base font-bold text-white">Dispatch New Paper Shipment</h3>
         <button id="closeModalBtn" class="text-slate-400 hover:text-white text-xl leading-none">&times;</button>
       </div>
-      <form id="newShipmentForm" class="p-5 space-y-4 text-xs">
+      <form id="newShipmentForm" class="p-5 space-y-4 text-xs overflow-y-auto">
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block text-slate-400 mb-1 font-medium">Origin Branch</label>
-            <select id="formOrigin" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500">
+            <label class="block text-slate-300 mb-1 font-medium">Origin Branch</label>
+            <select id="formOrigin" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500">
               <option value="central">Central Warehouse (Bengaluru)</option>
               <option value="mysuru">Mysuru</option>
               <option value="mangaluru">Mangaluru</option>
@@ -318,8 +331,8 @@
             </select>
           </div>
           <div>
-            <label class="block text-slate-400 mb-1 font-medium">Destination Branch</label>
-            <select id="formDest" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500">
+            <label class="block text-slate-300 mb-1 font-medium">Destination Branch</label>
+            <select id="formDest" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500">
               <option value="mysuru" selected>Mysuru</option>
               <option value="mangaluru">Mangaluru</option>
               <option value="hubballi">Hubballi</option>
@@ -329,14 +342,23 @@
           </div>
         </div>
 
+        <!-- Live Origin → Destination Route Preview Map -->
+        <div>
+          <div class="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+            <span>Route Preview (Karnataka)</span>
+            <span><span class="text-green-400">● From</span> · <span class="text-red-400">● To</span></span>
+          </div>
+          <div id="dispatchPreviewMap" class="dm-osm-container w-full h-36 rounded-lg overflow-hidden border border-slate-700 bg-slate-900"></div>
+        </div>
+
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block text-slate-400 mb-1 font-medium">Paper Quantity (Reams)</label>
-            <input id="formQty" type="number" min="50" max="5000" step="50" value="400" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500" required />
+            <label class="block text-slate-300 mb-1 font-medium">Paper Quantity (Reams)</label>
+            <input id="formQty" type="number" min="50" max="5000" step="50" value="400" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 font-mono tabular-nums text-white focus:outline-none focus:border-blue-500" required />
           </div>
           <div>
-            <label class="block text-slate-400 mb-1 font-medium">Paper Type</label>
-            <select id="formPaperType" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500">
+            <label class="block text-slate-300 mb-1 font-medium">Paper Type</label>
+            <select id="formPaperType" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500">
               <option value="A4 Standard">A4 Standard</option>
               <option value="Letter Gloss">Letter Gloss</option>
               <option value="Cardstock Pro">Cardstock Pro</option>
@@ -345,33 +367,83 @@
           </div>
         </div>
 
-        <div>
-          <label class="block text-slate-400 mb-1 font-medium">Carrier / Supplier</label>
-          <select id="formCarrier" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500">
-            <option value="Dunder Fleet Express">Dunder Fleet Express</option>
-            <option value="Malnad Freight Co.">Malnad Freight Co.</option>
-            <option value="Deccan Paper Haulers">Deccan Paper Haulers</option>
-            <option value="Kaveri Logistics">Kaveri Logistics</option>
-          </select>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-slate-300 mb-1 font-medium">Carrier / Supplier</label>
+            <select id="formCarrier" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500">
+              <option value="Dunder Fleet Express">Dunder Fleet Express</option>
+              <option value="Malnad Freight Co.">Malnad Freight Co.</option>
+              <option value="Deccan Paper Haulers">Deccan Paper Haulers</option>
+              <option value="Kaveri Logistics">Kaveri Logistics</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-300 mb-1 font-medium">Expected Delivery</label>
+            <input id="formExpectedDate" type="date" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 font-mono tabular-nums text-white focus:outline-none focus:border-blue-500" required />
+          </div>
         </div>
 
-        <div id="formError" class="hidden text-rose-400 text-[11px] bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2"></div>
+        <div id="formError" class="hidden text-red-400 text-[11px] bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2"></div>
 
         <div class="flex items-center justify-end gap-2 pt-2">
-          <button type="button" id="cancelModalBtn" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium transition">Cancel</button>
+          <button type="button" id="cancelModalBtn" class="px-4 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 font-medium transition">Cancel</button>
           <button type="submit" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold transition">Dispatch Shipment</button>
         </div>
       </form>
     </div>
   </div>
 
+  <!-- Update Shipment Status & Current City Modal -->
+  <div id="updateStatusModal" class="hidden fixed inset-0 z-[1200] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+    <div class="bg-slate-800 border border-slate-700 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-700 flex items-center justify-between">
+        <h3 class="text-base font-bold text-white">Update Shipment Status</h3>
+        <button id="closeUpdateModalBtn" class="text-slate-400 hover:text-white text-xl leading-none">&times;</button>
+      </div>
+      <form id="updateStatusForm" class="p-5 space-y-4 text-xs">
+        <div>
+          <label class="block text-slate-300 mb-1 font-medium">Shipment</label>
+          <select id="updateShipmentSelect" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500"></select>
+        </div>
+        <div>
+          <label class="block text-slate-300 mb-1 font-medium">New Status</label>
+          <select id="updateStatusSelect" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500">
+            <option value="Scheduled">Scheduled</option>
+            <option value="In Transit" selected>In Transit</option>
+            <option value="Delayed">Delayed</option>
+            <option value="Missing Anomaly">Missing Anomaly</option>
+            <option value="Rerouted">Rerouted</option>
+            <option value="Delivered">Delivered</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-slate-300 mb-1 font-medium">Current City</label>
+          <select id="updateCitySelect" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500">
+            <option value="">Keep current GPS location</option>
+            <option value="central">Central Warehouse (Bengaluru)</option>
+            <option value="mysuru">Mysuru</option>
+            <option value="mangaluru">Mangaluru</option>
+            <option value="hubballi">Hubballi</option>
+            <option value="kalaburagi">Kalaburagi</option>
+          </select>
+        </div>
+        <div id="updateFormError" class="hidden text-red-400 text-[11px] bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2"></div>
+        <div class="flex items-center justify-end gap-2 pt-2">
+          <button type="button" id="cancelUpdateModalBtn" class="px-4 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 font-medium transition">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold transition">Update</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Live Shipment Tracking Slide-Over Drawer -->
-  <aside id="trackingDrawer" class="hidden fixed inset-y-0 right-0 z-[1100] w-full max-w-md bg-slate-900/95 backdrop-blur border-l border-slate-700 shadow-2xl flex flex-col">
-    <div class="px-5 py-4 border-b border-slate-800 flex items-start justify-between gap-3">
-      <div>
-        <div class="text-[10px] font-semibold uppercase tracking-wider text-sky-400">Live Shipment Telemetry</div>
-        <div class="flex items-center gap-2 mt-0.5">
-          <h3 id="drawerShipmentId" class="text-lg font-bold font-mono text-white">—</h3>
+  <aside id="trackingDrawer" class="hidden fixed inset-y-0 right-0 z-[1100] w-full max-w-md bg-slate-800/95 backdrop-blur border-l border-slate-700 shadow-2xl flex flex-col">
+    <div class="px-5 py-4 border-b border-slate-700 flex items-start justify-between gap-3">
+      <div class="flex-1 min-w-0">
+        <div class="text-[10px] font-semibold uppercase tracking-wider text-blue-400">Track an Order · Live Telemetry</div>
+        <select id="drawerShipmentSelect" class="mt-1.5 w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-blue-500"></select>
+        <div class="flex items-center gap-2 mt-2">
+          <h3 id="drawerShipmentId" class="text-lg font-bold font-mono tabular-nums text-white">—</h3>
           <span id="drawerStatusBadge"></span>
         </div>
         <p id="drawerCargo" class="text-xs text-slate-300 mt-1">—</p>
@@ -380,32 +452,41 @@
       <button id="closeDrawerBtn" class="text-slate-400 hover:text-white text-xl leading-none p-1">&times;</button>
     </div>
 
-    <div class="flex-1 overflow-y-auto p-5 space-y-5">
+    <div class="flex-1 overflow-y-auto p-5 space-y-4">
+      <!-- Focused Order Route Map (Covered vs Remaining) -->
+      <div>
+        <div id="drawerRouteMap" class="dm-osm-container w-full h-44 rounded-lg overflow-hidden border border-slate-700 bg-slate-900"></div>
+        <div class="text-[10px] text-slate-400 mt-1.5 flex items-center justify-between">
+          <span>Coloured line: route covered</span>
+          <span>Grey dashed: route remaining</span>
+        </div>
+      </div>
+
       <!-- Live GPS Metrics Grid -->
       <div class="grid grid-cols-2 gap-2.5 text-xs">
-        <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-3">
+        <div class="bg-slate-900 border border-slate-700 rounded-lg p-3">
           <div class="text-[10px] uppercase tracking-wider text-slate-400">GPS Coordinates</div>
-          <div id="drawerGps" class="font-mono font-semibold text-sky-300 mt-1">—</div>
+          <div id="drawerGps" class="font-mono tabular-nums font-semibold text-blue-400 mt-1">—</div>
         </div>
-        <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-3">
+        <div class="bg-slate-900 border border-slate-700 rounded-lg p-3">
           <div class="text-[10px] uppercase tracking-wider text-slate-400">Speed</div>
-          <div id="drawerSpeed" class="font-semibold text-white mt-1">—</div>
+          <div id="drawerSpeed" class="font-mono tabular-nums font-semibold text-white mt-1">—</div>
         </div>
-        <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-3">
+        <div class="bg-slate-900 border border-slate-700 rounded-lg p-3">
           <div class="text-[10px] uppercase tracking-wider text-slate-400">Heading</div>
-          <div id="drawerHeading" class="font-semibold text-slate-200 mt-1">—</div>
+          <div id="drawerHeading" class="font-mono tabular-nums font-semibold text-slate-200 mt-1">—</div>
         </div>
-        <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-3">
+        <div class="bg-slate-900 border border-slate-700 rounded-lg p-3">
           <div class="text-[10px] uppercase tracking-wider text-slate-400">Heartbeat Watchdog</div>
-          <div id="drawerHeartbeat" class="font-semibold mt-1">—</div>
+          <div id="drawerHeartbeat" class="font-semibold tabular-nums mt-1">—</div>
         </div>
       </div>
 
       <!-- Progress Bar -->
-      <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-3">
+      <div class="bg-slate-900 border border-slate-700 rounded-lg p-3">
         <div class="flex items-center justify-between text-xs mb-2">
           <span class="text-slate-400 font-medium">Route Progress</span>
-          <span id="drawerProgressLabel" class="font-mono text-white font-semibold">—</span>
+          <span id="drawerProgressLabel" class="font-mono tabular-nums text-white font-semibold">—</span>
         </div>
         <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
           <div id="drawerProgressBar" class="h-full transition-all duration-500" style="width:0%"></div>
@@ -420,7 +501,7 @@
 
       <!-- Breadcrumb Event Timeline -->
       <div>
-        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-3">GPS Breadcrumb Timeline</div>
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-3">Tracking History</div>
         <div id="drawerTimeline" class="space-y-1"></div>
       </div>
     </div>

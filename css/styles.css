@@ -135,3 +135,19 @@ body {
 .dm-osm-container .leaflet-control-attribution a {
   color: #3b82f6 !important;
 }
+
+/* Minimal offline fallback layout rules if Tailwind CDN is unreachable */
+.hidden {
+  display: none;
+}
+
+.cc-fallback-header {
+  border-bottom: 1px solid var(--cc-border);
+  background-color: var(--cc-canvas);
+}
+
+.cc-fallback-card {
+  background-color: var(--cc-card);
+  border: 1px solid var(--cc-border);
+  border-radius: 0.75rem;
+}

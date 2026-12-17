@@ -41,7 +41,7 @@
           <div class="border-l-2 rounded-r-lg px-2.5 py-2 ${LOG_COLORS[entry.type] || LOG_COLORS.info}">
             <div class="flex items-center justify-between text-[10px] opacity-75 mb-0.5">
               <span class="font-bold tracking-wider">${LOG_BADGES[entry.type] || 'SYS'}</span>
-              <span class="font-mono">${entry.timestamp}</span>
+              <span class="font-mono tabular-nums">${entry.timestamp}</span>
             </div>
             <div class="leading-snug">${entry.message}</div>
           </div>
@@ -53,7 +53,7 @@
     showToast(title, message, type = 'info') {
       const container = document.getElementById('toastContainer');
       const toast = document.createElement('div');
-      toast.className = `toast-enter pointer-events-auto bg-slate-900 border ${TOAST_BORDERS[type] || TOAST_BORDERS.info} rounded-xl p-3 shadow-2xl text-xs`;
+      toast.className = `toast-enter pointer-events-auto bg-slate-800 border ${TOAST_BORDERS[type] || TOAST_BORDERS.info} rounded-xl p-3 shadow-2xl text-xs`;
       toast.innerHTML = `
         <div class="font-bold text-white">${title}</div>
         <div class="text-slate-300 mt-0.5">${message}</div>
@@ -123,7 +123,7 @@
         return `<button data-filter="${st}" class="filter-btn px-2.5 py-1 rounded-lg text-[11px] font-medium border transition ${
           active
             ? 'bg-blue-600 border-blue-500 text-white'
-            : 'bg-slate-800/80 border-slate-700 text-slate-300 hover:bg-slate-700'
+            : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-700'
         }">${st}</button>`;
       }).join('');
 
@@ -161,7 +161,7 @@
             ? '<span class="text-green-400">Arrived</span>'
             : s.heartbeatLost
               ? `<span class="text-red-400 font-semibold">TIMEOUT (${hbAgeSec}s)</span>`
-              : `<span class="text-blue-300">${s.lat}, ${s.lng} · ${s.speedMph} mph</span>`;
+              : `<span class="text-blue-400">${s.lat}, ${s.lng} · ${s.speedKmh} km/h</span>`;
 
           return `
             <tr class="hover:bg-slate-700/40 transition">
@@ -175,7 +175,10 @@
                 <span class="text-slate-500 mx-1">→</span>
                 <span class="text-white font-medium">${nodes[s.dest].name}</span>
               </td>
-              <td class="py-3 px-4 text-slate-300 whitespace-nowrap">${s.carrier}</td>
+              <td class="py-3 px-4 text-slate-300 whitespace-nowrap">
+                <div>${s.currentCity || nodes[s.origin].name}</div>
+                <div class="text-[10px] text-slate-400">${s.carrier}</div>
+              </td>
               <td class="py-3 px-4 min-w-[140px]">
                 <div class="flex items-center justify-between text-[11px] mb-1">
                   <span class="font-mono tabular-nums text-slate-300 font-medium">${pct}%</span>
@@ -184,6 +187,7 @@
                 <div class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden">
                   <div class="h-full transition-all duration-300" style="width:${pct}%; background-color:${st.hex};"></div>
                 </div>
+                <div class="text-[10px] font-mono tabular-nums text-slate-500 mt-0.5">Target: ${s.expectedDelivery || '—'}</div>
               </td>
               <td class="py-3 px-4 whitespace-nowrap">
                 <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${st.bg} ${st.text} ${st.border}">
@@ -231,6 +235,22 @@
       });
     },
 
+    populateUpdateModalOptions() {
+      const sel = document.getElementById('updateShipmentSelect');
+      if (!sel) return;
+      const { shipments, nodes } = DM.AppState;
+      const prev = sel.value;
+      sel.innerHTML = shipments
+        .map(
+          (s) =>
+            `<option value="${s.id}">${s.id} | ${s.cargo} (${nodes[s.origin].short} → ${nodes[s.dest].short})</option>`
+        )
+        .join('');
+      if (prev && shipments.some((s) => s.id === prev)) {
+        sel.value = prev;
+      }
+    },
+
     openTrackingDrawer(shipmentId) {
       DM.AppState.selectedShipmentId = shipmentId;
       document.getElementById('trackingDrawer').classList.remove('hidden');
@@ -254,15 +274,25 @@
         return;
       }
 
-      const { nodes } = DM.AppState;
+      const { nodes, shipments } = DM.AppState;
       const st = DM.STATUS_STYLES[s.status] || DM.STATUS_STYLES['In Transit'];
       const pct = Math.round(s.progress * 100);
       const hbAgeSec = Math.max(0, Math.round((Date.now() - (s.lastHeartbeat || Date.now())) / 1000));
       const isDone = s.status === 'Delivered';
 
+      const drawerSelect = document.getElementById('drawerShipmentSelect');
+      if (drawerSelect) {
+        drawerSelect.innerHTML = shipments
+          .map(
+            (item) =>
+              `<option value="${item.id}" ${item.id === s.id ? 'selected' : ''}>${item.id} | ${item.cargo} → ${nodes[item.dest].name}</option>`
+          )
+          .join('');
+      }
+
       document.getElementById('drawerShipmentId').textContent = s.id;
       document.getElementById('drawerCargo').textContent = `${s.cargo} · ${s.carrier}`;
-      document.getElementById('drawerRoute').textContent = `${nodes[s.origin].name} → ${nodes[s.dest].name}`;
+      document.getElementById('drawerRoute').textContent = `${nodes[s.origin].name} → ${nodes[s.dest].name} · Now at: ${s.currentCity || nodes[s.origin].name}`;
       document.getElementById('drawerStatusBadge').innerHTML = `
         <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${st.bg} ${st.text} ${st.border}">
           <span class="w-1.5 h-1.5 rounded-full" style="background-color:${st.hex};"></span>
@@ -270,7 +300,7 @@
         </span>
       `;
       document.getElementById('drawerGps').textContent = `${s.lat}, ${s.lng}`;
-      document.getElementById('drawerSpeed').textContent = `${s.speedMph} mph`;
+      document.getElementById('drawerSpeed').textContent = `${s.speedKmh} km/h`;
       document.getElementById('drawerHeading').textContent = s.heading || 'N/A';
       document.getElementById('drawerHeartbeat').innerHTML = isDone
         ? '<span class="text-green-400">Trip Complete</span>'
@@ -280,6 +310,8 @@
       document.getElementById('drawerProgressLabel').textContent = `${pct}% · ETA ${s.eta}`;
       document.getElementById('drawerProgressBar').style.width = `${pct}%`;
       document.getElementById('drawerProgressBar').style.backgroundColor = st.hex;
+
+      DM.Map.renderOrderTrackMap(s);
 
       const actionsEl = document.getElementById('drawerActions');
       actionsEl.innerHTML = isDone
@@ -306,17 +338,17 @@
             .map(
               (b) => `
               <div class="relative pl-4 pb-3 border-l border-slate-700 last:pb-0">
-                <span class="absolute -left-[5px] top-1 w-2 h-2 rounded-full bg-blue-400"></span>
+                <span class="absolute -left-[5px] top-1 w-2 h-2 rounded-full bg-blue-500"></span>
                 <div class="flex items-center justify-between text-[11px]">
                   <span class="font-semibold text-white">${b.status} (${Math.round(b.progress * 100)}%)</span>
-                  <span class="font-mono text-slate-400">${b.time}</span>
+                  <span class="font-mono tabular-nums text-slate-400">${b.time}</span>
                 </div>
-                <div class="text-[11px] font-mono text-slate-400 mt-0.5">${b.lat}, ${b.lng} · ${b.speedMph} mph</div>
+                <div class="text-[11px] font-mono tabular-nums text-slate-400 mt-0.5">${b.lat}, ${b.lng} · ${b.speedKmh ?? 0} km/h${b.city ? ` · ${b.city}` : ''}</div>
               </div>
             `
             )
             .join('')
-        : '<div class="text-xs text-slate-500">No telemetry breadcrumbs yet.</div>';
+        : '<div class="text-xs text-slate-500">No tracking history yet.</div>';
     },
 
     renderInventory() {
@@ -352,6 +384,7 @@
       this.renderTable();
       this.renderInventory();
       this.renderLogs();
+      this.populateUpdateModalOptions();
       this.renderTrackingDrawer();
     }
   };

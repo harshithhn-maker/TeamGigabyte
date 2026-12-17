@@ -153,13 +153,21 @@
     const now = Date.now();
     const isMissing = s.status === 'Missing Anomaly';
     const isDone = s.status === 'Delivered';
-    const speedMph = isMissing || isDone ? 0 : s.status === 'Delayed' ? 24 : 58;
+    const speedKmh = isMissing || isDone ? 0 : s.status === 'Delayed' ? 36 : 78;
+    const originName = DM.NETWORK_NODES[s.origin]?.name || s.origin;
+    const destName = DM.NETWORK_NODES[s.dest]?.name || s.dest;
+    const currentCity = s.currentCity || (isDone ? destName : s.progress < 0.2 ? originName : `En route (${originName} → ${destName})`);
+    const defaultDate = new Date(now + 86400000).toISOString().slice(0, 10);
+
     return {
       ...s,
       lat: geo.lat,
       lng: geo.lng,
-      speedMph,
+      speedKmh,
       heading: DM.computeHeading(s.origin, s.dest),
+      currentCity,
+      expectedDelivery: s.expectedDelivery || defaultDate,
+      silentDrop: false,
       lastHeartbeat: isMissing ? now - (DM.HEARTBEAT_TIMEOUT_MS + 2000) : now,
       heartbeatLost: isMissing,
       breadcrumbs: [
@@ -167,7 +175,8 @@
           progress: s.progress,
           lat: geo.lat,
           lng: geo.lng,
-          speedMph,
+          speedKmh,
+          city: currentCity,
           status: s.status,
           time: s.lastUpdate
         }

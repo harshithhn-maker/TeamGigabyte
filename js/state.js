@@ -19,7 +19,7 @@
     }));
   }
 
-  function pushBreadcrumb(shipment, statusOverride) {
+  function pushBreadcrumb(shipment, statusOverride, cityOverride) {
     if (!Array.isArray(shipment.breadcrumbs)) {
       shipment.breadcrumbs = [];
     }
@@ -27,7 +27,8 @@
       progress: shipment.progress,
       lat: shipment.lat,
       lng: shipment.lng,
-      speedMph: shipment.speedMph,
+      speedKmh: shipment.speedKmh,
+      city: cityOverride || shipment.currentCity || '',
       status: statusOverride || shipment.status,
       time: DM.formatTime()
     });
@@ -48,6 +49,20 @@
     co2SavedKg: 312,
     selectedShipmentId: null,
     transportMode: 'local', // 'sse' | 'local'
+
+    reset() {
+      this.nodes = cloneNodes(DM.NETWORK_NODES);
+      this.edges = DM.NETWORK_EDGES.map((edge) => [...edge]);
+      this.shipments = cloneShipments(DM.INITIAL_SHIPMENTS);
+      this.filter = 'All';
+      this.logs = [];
+      this.nextIdNum = 107;
+      this.isSimRunning = true;
+      this.unitsRebalanced = 1450;
+      this.co2SavedKg = 312;
+      this.selectedShipmentId = null;
+      return this.getSnapshot();
+    },
 
     addLog(message, type = 'info') {
       const entry = {
@@ -92,12 +107,23 @@
       if (typeof snapshot.co2SavedKg === 'number') this.co2SavedKg = snapshot.co2SavedKg;
     },
 
-    addShipment({ origin, dest, qty, paperType, carrier }) {
+    addShipment({ origin, dest, qty, paperType, carrier, expectedDelivery }) {
+      const originNode = this.nodes[origin];
+      if (!originNode || !this.nodes[dest] || origin === dest) {
+        throw new Error('Origin and destination branches must be valid and distinct.');
+      }
+      if (qty > originNode.stock) {
+        throw new Error(
+          `Insufficient stock at ${originNode.name}: requested ${qty} reams, available ${originNode.stock} reams.`
+        );
+      }
+
       const newId = `DM-${this.nextIdNum++}`;
-      this.nodes[origin].stock = Math.max(0, this.nodes[origin].stock - qty);
+      originNode.stock = originNode.stock - qty;
 
       const geo = DM.computeGeoPosition(origin, dest, 0.04);
       const nowStr = DM.formatTime();
+      const defaultDate = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
       const shipment = {
         id: newId,
         cargo: `${qty} Reams ${paperType}`,
@@ -108,11 +134,14 @@
         status: 'Scheduled',
         progress: 0.04,
         eta: '1h 35m',
+        expectedDelivery: expectedDelivery || defaultDate,
+        currentCity: originNode.name,
         lastUpdate: nowStr,
         lat: geo.lat,
         lng: geo.lng,
-        speedMph: 0,
+        speedKmh: 0,
         heading: DM.computeHeading(origin, dest),
+        silentDrop: false,
         lastHeartbeat: Date.now(),
         heartbeatLost: false,
         breadcrumbs: [
@@ -120,7 +149,8 @@
             progress: 0.04,
             lat: geo.lat,
             lng: geo.lng,
-            speedMph: 0,
+            speedKmh: 0,
+            city: originNode.name,
             status: 'Scheduled',
             time: nowStr
           }
@@ -129,6 +159,78 @@
 
       this.shipments.unshift(shipment);
       return shipment;
+    },
+
+    setManualStatus(id, status, cityId) {
+      const s = this.shipments.find((item) => item.id === id);
+      if (!s) return null;
+
+      const now = Date.now();
+      s.lastUpdate = DM.formatTime();
+      s.silentDrop = false;
+
+      const cityNode = cityId ? this.nodes[cityId] : null;
+      if (cityNode) {
+        s.currentCity = cityNode.name;
+        s.lat = cityNode.lat;
+        s.lng = cityNode.lng;
+        if (cityId === s.origin) s.progress = 0.05;
+        else if (cityId === s.dest) s.progress = status === 'Delivered' ? 1.0 : 0.92;
+      }
+
+      if (status === 'Delivered') {
+        const wasDelivered = s.status === 'Delivered';
+        s.status = 'Delivered';
+        s.progress = 1.0;
+        s.eta = 'Arrived';
+        s.speedKmh = 0;
+        s.lastHeartbeat = now;
+        s.heartbeatLost = false;
+        const destGeo = DM.computeGeoPosition(s.origin, s.dest, 1.0);
+        s.lat = destGeo.lat;
+        s.lng = destGeo.lng;
+        s.currentCity = this.nodes[s.dest].name;
+        if (!wasDelivered) {
+          this.nodes[s.dest].stock = Math.min(
+            this.nodes[s.dest].capacity,
+            this.nodes[s.dest].stock + s.qty
+          );
+          this.unitsRebalanced += s.qty;
+        }
+      } else if (status === 'Missing Anomaly') {
+        s.status = 'Missing Anomaly';
+        s.eta = 'UNKNOWN (GPS Lost)';
+        s.speedKmh = 0;
+        s.heartbeatLost = true;
+      } else if (status === 'Delayed') {
+        s.status = 'Delayed';
+        s.eta = 'Delayed (+45m)';
+        s.speedKmh = 36;
+        s.lastHeartbeat = now;
+        s.heartbeatLost = false;
+      } else if (status === 'Rerouted') {
+        if (s.status !== 'Rerouted') this.co2SavedKg += 18;
+        s.status = 'Rerouted';
+        s.eta = 'Rerouted (55m)';
+        s.speedKmh = 84;
+        s.lastHeartbeat = now;
+        s.heartbeatLost = false;
+      } else if (status === 'Scheduled') {
+        s.status = 'Scheduled';
+        s.speedKmh = 0;
+        s.lastHeartbeat = now;
+        s.heartbeatLost = false;
+      } else {
+        s.status = 'In Transit';
+        s.speedKmh = 78;
+        const remainingMins = Math.max(1, Math.round((1 - s.progress) * 95));
+        s.eta = `${remainingMins}m`;
+        s.lastHeartbeat = now;
+        s.heartbeatLost = false;
+      }
+
+      pushBreadcrumb(s, `${s.status}${cityNode ? ` @ ${cityNode.name}` : ''}`, s.currentCity);
+      return s;
     },
 
     updateStatus(id, action) {
@@ -141,20 +243,28 @@
       if (action === 'delay') {
         s.status = 'Delayed';
         s.eta = 'Delayed (+45m)';
-        s.speedMph = 22;
+        s.speedKmh = 36;
+        s.silentDrop = false;
         s.lastHeartbeat = now;
         s.heartbeatLost = false;
         pushBreadcrumb(s, 'Delayed');
       } else if (action === 'missing') {
         s.status = 'Missing Anomaly';
         s.eta = 'UNKNOWN (GPS Lost)';
-        s.speedMph = 0;
+        s.speedKmh = 0;
+        s.silentDrop = false;
         s.heartbeatLost = true;
         pushBreadcrumb(s, 'Missing Anomaly');
+      } else if (action === 'drop_heartbeat') {
+        s.silentDrop = true;
+        s.speedKmh = 0;
+        s.eta = 'Signal Weak (No Heartbeat)';
+        pushBreadcrumb(s, 'GPS Signal Dropped');
       } else if (action === 'reroute') {
         s.status = 'Rerouted';
         s.eta = 'Rerouted (55m)';
-        s.speedMph = 64;
+        s.speedKmh = 84;
+        s.silentDrop = false;
         s.lastHeartbeat = now;
         s.heartbeatLost = false;
         this.co2SavedKg += 18;
@@ -162,29 +272,35 @@
       } else if (action === 'ping') {
         s.lastHeartbeat = now;
         s.heartbeatLost = false;
+        s.silentDrop = false;
         if (s.status === 'Missing Anomaly') {
           s.status = 'In Transit';
-          s.speedMph = 58;
+          s.speedKmh = 78;
           const remainingMins = Math.max(1, Math.round((1 - s.progress) * 95));
           s.eta = `${remainingMins}m (Signal Restored)`;
         }
         pushBreadcrumb(s, 'GPS Ping OK');
       } else if (action === 'deliver') {
+        const wasDelivered = s.status === 'Delivered';
         s.status = 'Delivered';
         s.progress = 1.0;
         s.eta = 'Arrived';
-        s.speedMph = 0;
+        s.speedKmh = 0;
+        s.silentDrop = false;
         s.lastHeartbeat = now;
         s.heartbeatLost = false;
         const geo = DM.computeGeoPosition(s.origin, s.dest, 1.0);
         s.lat = geo.lat;
         s.lng = geo.lng;
-        this.nodes[s.dest].stock = Math.min(
-          this.nodes[s.dest].capacity,
-          this.nodes[s.dest].stock + s.qty
-        );
-        this.unitsRebalanced += s.qty;
-        pushBreadcrumb(s, 'Delivered');
+        s.currentCity = this.nodes[s.dest].name;
+        if (!wasDelivered) {
+          this.nodes[s.dest].stock = Math.min(
+            this.nodes[s.dest].capacity,
+            this.nodes[s.dest].stock + s.qty
+          );
+          this.unitsRebalanced += s.qty;
+        }
+        pushBreadcrumb(s, 'Delivered', s.currentCity);
       }
 
       return s;
@@ -194,14 +310,15 @@
       const events = [];
       const timeoutMs = DM.HEARTBEAT_TIMEOUT_MS || 12000;
 
-      // Check heartbeat timeouts on active shipments
+      // 1. Check heartbeat timeouts on active shipments
       this.shipments.forEach((s) => {
         if (s.status === 'Delivered' || s.status === 'Missing Anomaly') return;
         if (s.heartbeatLost || now - s.lastHeartbeat > timeoutMs) {
           s.status = 'Missing Anomaly';
           s.eta = 'UNKNOWN (Heartbeat Timeout)';
-          s.speedMph = 0;
+          s.speedKmh = 0;
           s.heartbeatLost = true;
+          s.silentDrop = false;
           s.lastUpdate = DM.formatTime(new Date(now));
           pushBreadcrumb(s, 'Heartbeat Timeout');
           events.push({
@@ -212,8 +329,9 @@
         }
       });
 
+      // 2. Advance active shipments that still have live telemetry
       const active = this.shipments.filter(
-        (s) => s.status !== 'Delivered' && s.status !== 'Missing Anomaly'
+        (s) => s.status !== 'Delivered' && s.status !== 'Missing Anomaly' && !s.silentDrop
       );
 
       active.forEach((s) => {
@@ -222,8 +340,9 @@
 
         if (s.status === 'Scheduled') {
           s.status = 'In Transit';
-          s.speedMph = 58;
+          s.speedKmh = 78;
           s.eta = '1h 30m';
+          s.currentCity = `Departed ${this.nodes[s.origin].name}`;
           s.lastHeartbeat = now;
           s.lastUpdate = DM.formatTime(new Date(now));
           pushBreadcrumb(s, 'Departed');
@@ -241,25 +360,32 @@
           s.lastHeartbeat = now;
           s.lastUpdate = DM.formatTime(new Date(now));
 
-          const baseSpeed = s.status === 'Delayed' ? 22 : s.status === 'Rerouted' ? 64 : 58;
-          const jitter = Math.round((Math.random() - 0.5) * 6);
-          s.speedMph = Math.max(8, baseSpeed + jitter);
+          const originName = this.nodes[s.origin].name;
+          const destName = this.nodes[s.dest].name;
+          if (s.progress < 0.2) s.currentCity = `Near ${originName}`;
+          else if (s.progress > 0.8) s.currentCity = `Approaching ${destName}`;
+          else s.currentCity = `Corridor (${originName} → ${destName})`;
+
+          const baseSpeed = s.status === 'Delayed' ? 36 : s.status === 'Rerouted' ? 84 : 78;
+          const jitter = Math.round((Math.random() - 0.5) * 8);
+          s.speedKmh = Math.max(15, baseSpeed + jitter);
 
           const remainingMins = Math.max(1, Math.round((1 - s.progress) * 95));
           if (s.progress >= 1.0) {
             s.status = 'Delivered';
             s.eta = 'Arrived';
-            s.speedMph = 0;
+            s.speedKmh = 0;
+            s.currentCity = destName;
             this.nodes[s.dest].stock = Math.min(
               this.nodes[s.dest].capacity,
               this.nodes[s.dest].stock + s.qty
             );
             this.unitsRebalanced += s.qty;
-            pushBreadcrumb(s, 'Delivered');
+            pushBreadcrumb(s, 'Delivered', destName);
             events.push({
               type: 'delivered',
               id: s.id,
-              message: `<strong>${s.id}</strong> arrived at ${this.nodes[s.dest].name} (<b>Delivered</b>).`
+              message: `<strong>${s.id}</strong> arrived at ${destName} (<b>Delivered</b>).`
             });
           } else {
             s.eta =
@@ -267,7 +393,6 @@
                 ? `${remainingMins + 30}m (delayed)`
                 : `${remainingMins}m`;
 
-            // Record breadcrumb periodically every ~6% progress
             const lastCrumb = s.breadcrumbs[0];
             if (!lastCrumb || Math.abs(s.progress - lastCrumb.progress) >= 0.06) {
               pushBreadcrumb(s);

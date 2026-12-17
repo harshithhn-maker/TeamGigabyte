@@ -1,5 +1,5 @@
 // ============================================================
-// Dual-Mode Network Map: CARTO Geo (Leaflet) + Topology SVG Fallback
+// Dual-Mode Network Map: OpenStreetMap (Leaflet) + Topology SVG Fallback
 // ============================================================
 (function (global) {
   const DM = (global.DM = global.DM || {});
@@ -7,10 +7,16 @@
   let leafletMap = null;
   let geoEdgesGroup = null;
   let geoNodesGroup = null;
+  const geoBranchMarkers = new Map();
   const geoShipmentMarkers = new Map();
   let geoInitialized = false;
   let loadedTiles = 0;
   let tileErrors = 0;
+
+  let previewMap = null;
+  let previewLayer = null;
+  let drawerMap = null;
+  let drawerLayer = null;
 
   function openNodeInspector(nodeId) {
     const { nodes, shipments } = DM.AppState;
@@ -24,12 +30,12 @@
     document.getElementById('inspectorType').textContent = `${n.role} · ${n.lat}, ${n.lng}`;
     document.getElementById('inspectorTitle').textContent = n.name;
     document.getElementById('inspectorBody').innerHTML = `
-      <div class="flex justify-between"><span>Current Stock:</span><span class="font-semibold text-white">${n.stock.toLocaleString()} / ${n.capacity.toLocaleString()} reams (${pct}%)</span></div>
-      <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden my-1">
-        <div class="h-full ${pct < 35 ? 'bg-amber-400' : 'bg-blue-500'}" style="width:${pct}%"></div>
+      <div class="flex justify-between"><span>Current Stock:</span><span class="font-mono tabular-nums font-semibold text-white">${n.stock.toLocaleString()} / ${n.capacity.toLocaleString()} reams (${pct}%)</span></div>
+      <div class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden my-1">
+        <div class="h-full ${pct < 35 ? 'bg-amber-500' : 'bg-blue-500'}" style="width:${pct}%"></div>
       </div>
-      <div class="flex justify-between"><span>Inbound Active:</span><span class="text-blue-300 font-semibold">${inbound} shipment(s)</span></div>
-      <div class="flex justify-between"><span>Outbound Active:</span><span class="text-emerald-300 font-semibold">${outbound} shipment(s)</span></div>
+      <div class="flex justify-between"><span>Inbound Active:</span><span class="font-mono tabular-nums text-blue-400 font-semibold">${inbound} shipment(s)</span></div>
+      <div class="flex justify-between"><span>Outbound Active:</span><span class="font-mono tabular-nums text-green-400 font-semibold">${outbound} shipment(s)</span></div>
     `;
     document.getElementById('mapInspector').classList.remove('hidden');
   }
@@ -47,9 +53,10 @@
     document.getElementById('inspectorTitle').textContent = `${s.id} · ${s.cargo}`;
     document.getElementById('inspectorBody').innerHTML = `
       <div class="flex justify-between"><span>Route:</span><span class="text-white font-medium">${nodes[s.origin].name} → ${nodes[s.dest].name}</span></div>
-      <div class="flex justify-between"><span>GPS Fix:</span><span class="font-mono text-sky-300">${s.lat}, ${s.lng}</span></div>
-      <div class="flex justify-between"><span>Speed / Heading:</span><span class="text-slate-200">${s.speedMph} mph · ${s.heading || 'N/A'}</span></div>
-      <div class="flex justify-between"><span>Heartbeat:</span><span class="${s.heartbeatLost ? 'text-rose-400 font-semibold' : 'text-emerald-400'}">${hbLabel}</span></div>
+      <div class="flex justify-between"><span>Now At:</span><span class="text-slate-200">${s.currentCity || nodes[s.origin].name}</span></div>
+      <div class="flex justify-between"><span>GPS Fix:</span><span class="font-mono tabular-nums text-blue-400">${s.lat}, ${s.lng}</span></div>
+      <div class="flex justify-between"><span>Speed / Heading:</span><span class="font-mono tabular-nums text-slate-200">${s.speedKmh} km/h · ${s.heading || 'N/A'}</span></div>
+      <div class="flex justify-between"><span>Heartbeat:</span><span class="tabular-nums ${s.heartbeatLost ? 'text-red-400 font-semibold' : 'text-green-400'}">${hbLabel}</span></div>
       <div class="flex justify-between"><span>Status:</span><span class="px-1.5 py-0.5 rounded border text-[10px] font-semibold ${st.bg} ${st.text} ${st.border}">${s.status}</span></div>
       <div class="flex justify-between"><span>ETA:</span><span class="text-slate-200">${s.eta}</span></div>
       <div class="pt-1.5">
@@ -75,7 +82,7 @@
         <div style="width:${size}px;height:${size}px;border-radius:999px;background:#0f172a;border:3px solid ${ringColor};box-shadow:0 2px 8px rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;">
           <div style="width:${isHub ? 6 : 4}px;height:${isHub ? 6 : 4}px;border-radius:999px;background:${ringColor};"></div>
         </div>
-        <div style="margin-top:3px;padding:1px 6px;border-radius:5px;background:rgba(15,23,42,0.92);border:1px solid #334155;color:#e2e8f0;font-size:10px;font-weight:700;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.5);">
+        <div style="margin-top:3px;padding:1px 6px;border-radius:5px;background:rgba(15,23,42,0.94);border:1px solid #334155;color:#e2e8f0;font-size:10px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.5);">
           ${n.short} · ${n.stock} rm
         </div>
       </div>
@@ -87,13 +94,13 @@
     const showPulse = s.status === 'Missing Anomaly' || s.status === 'Delayed';
     return `
       <div style="position:relative;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;pointer-events:auto;cursor:pointer;">
-        <div style="padding:0 5px;border-radius:4px;background:rgba(11,17,32,0.9);border:1px solid ${color};color:${color};font-size:9.5px;font-weight:800;margin-bottom:2px;white-space:nowrap;">
+        <div style="padding:0 5px;border-radius:4px;background:rgba(15,23,42,0.94);border:1px solid ${color};color:${color};font-size:9.5px;font-weight:800;font-variant-numeric:tabular-nums;margin-bottom:2px;white-space:nowrap;">
           ${s.id}
         </div>
         <div style="position:relative;width:16px;height:16px;display:flex;align-items:center;justify-content:center;">
-          ${isSelected ? `<span style="position:absolute;inset:-5px;border-radius:999px;border:2px dashed #38bdf8;"></span>` : ''}
+          ${isSelected ? `<span style="position:absolute;inset:-5px;border-radius:999px;border:2px dashed #3b82f6;"></span>` : ''}
           ${showPulse ? `<span class="pulse-ring" style="position:absolute;inset:-4px;border-radius:999px;border:2px solid ${color};"></span>` : ''}
-          <span style="width:14px;height:14px;border-radius:999px;background:${color};border:2px solid #0b1120;box-shadow:0 2px 6px rgba(0,0,0,0.7);"></span>
+          <span style="width:14px;height:14px;border-radius:999px;background:${color};border:2px solid #0f172a;box-shadow:0 2px 6px rgba(0,0,0,0.7);"></span>
         </div>
       </div>
     `;
@@ -211,18 +218,27 @@
         ).addTo(geoEdgesGroup);
       });
 
-    // 2. Render branch nodes
-    geoNodesGroup.clearLayers();
+    // 2. Persistent branch markers (prevents click loss & flicker on 1s ticks)
     Object.values(nodes).forEach((n) => {
-      const icon = global.L.divIcon({
-        className: 'dm-leaflet-divicon',
-        html: buildGeoNodeHtml(n),
-        iconSize: [0, 0],
-        iconAnchor: [0, 0]
-      });
-      const marker = global.L.marker([n.lat, n.lng], { icon, zIndexOffset: 100 });
-      marker.on('click', () => openNodeInspector(n.id));
-      marker.addTo(geoNodesGroup);
+      const html = buildGeoNodeHtml(n);
+      let marker = geoBranchMarkers.get(n.id);
+      if (!marker) {
+        const icon = global.L.divIcon({
+          className: 'dm-leaflet-divicon',
+          html,
+          iconSize: [0, 0],
+          iconAnchor: [0, 0]
+        });
+        marker = global.L.marker([n.lat, n.lng], { icon, zIndexOffset: 100 });
+        marker.on('click', () => openNodeInspector(n.id));
+        marker.addTo(geoNodesGroup);
+        marker._dmLastHtml = html;
+        geoBranchMarkers.set(n.id, marker);
+      } else if (marker._dmLastHtml !== html) {
+        const el = marker.getElement();
+        if (el) el.innerHTML = html;
+        marker._dmLastHtml = html;
+      }
     });
 
     // 3. Persistent shipment markers for smooth GPS interpolation
@@ -315,7 +331,7 @@
           <g class="cursor-pointer node-item" data-node="${n.id}" transform="translate(${n.x}, ${n.y})">
             <circle r="${isHub ? 22 : 16}" fill="#0f172a" stroke="${ringColor}" stroke-width="${isHub ? 3 : 2}" />
             <circle r="${isHub ? 7 : 5}" fill="${ringColor}" />
-            <rect x="-46" y="${isHub ? 26 : 21}" width="92" height="19" rx="5" fill="#0f172a" fill-opacity="0.9" stroke="#334155" stroke-width="1" />
+            <rect x="-52" y="${isHub ? 26 : 21}" width="104" height="19" rx="5" fill="#0f172a" fill-opacity="0.92" stroke="#334155" stroke-width="1" />
             <text x="0" y="${isHub ? 39 : 34}" text-anchor="middle" fill="#e2e8f0" font-size="10" font-weight="600">${n.short} · ${n.stock} rm</text>
           </g>
         `;
@@ -356,12 +372,23 @@
 
       g.style.transform = `translate(${x}px, ${y}px)`;
       g.innerHTML = `
-        ${isSelected ? `<circle r="14" fill="none" stroke="#38bdf8" stroke-width="2" stroke-dasharray="3 2" />` : ''}
+        ${isSelected ? `<circle r="14" fill="none" stroke="#3b82f6" stroke-width="2" stroke-dasharray="3 2" />` : ''}
         ${showPulse ? `<circle r="10" fill="none" stroke="${color}" stroke-width="2" class="pulse-ring" />` : ''}
-        <circle r="8" fill="${color}" stroke="#0b1120" stroke-width="2" />
+        <circle r="8" fill="${color}" stroke="#0f172a" stroke-width="2" />
         <text x="0" y="-12" text-anchor="middle" fill="${color}" font-size="9.5" font-weight="700" style="text-shadow: 0 1px 3px #000;">${s.id}</text>
       `;
     });
+  }
+
+  function buildPinBadgeHtml(label, bgHex) {
+    return `
+      <div style="transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center;">
+        <div style="padding:2px 6px;border-radius:5px;background:#0f172a;border:1px solid ${bgHex};color:#f8fafc;font-size:10px;font-weight:700;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.6);">
+          ${label}
+        </div>
+        <div style="width:10px;height:10px;border-radius:999px;background:${bgHex};border:2px solid #0f172a;margin-top:2px;"></div>
+      </div>
+    `;
   }
 
   function syncModeUI(mode) {
@@ -422,6 +449,167 @@
       } else {
         renderSvgMap();
       }
+    },
+
+    renderDispatchPreview(originId, destId) {
+      const container = document.getElementById('dispatchPreviewMap');
+      if (!container) return;
+      const n1 = DM.AppState.nodes[originId];
+      const n2 = DM.AppState.nodes[destId];
+      if (!n1 || !n2) return;
+
+      if (typeof global.L === 'undefined') {
+        container.innerHTML = `<div class="h-full flex items-center justify-center text-[11px] text-slate-400">${n1.name} → ${n2.name}</div>`;
+        return;
+      }
+
+      if (!previewMap) {
+        const cfg = DM.MAP_CONFIG || {};
+        previewMap = global.L.map(container, {
+          center: cfg.initialCenter || [14.8, 76.1],
+          zoom: 6,
+          zoomControl: false,
+          attributionControl: false
+        });
+        global.L.tileLayer(cfg.tileUrl, { maxZoom: 18 }).addTo(previewMap);
+        previewLayer = global.L.layerGroup().addTo(previewMap);
+      }
+
+      previewLayer.clearLayers();
+      global.L.marker([n1.lat, n1.lng], {
+        icon: global.L.divIcon({
+          className: 'dm-leaflet-divicon',
+          html: buildPinBadgeHtml(`From: ${n1.short}`, '#22c55e'),
+          iconSize: [0, 0]
+        })
+      }).addTo(previewLayer);
+
+      if (originId !== destId) {
+        global.L.marker([n2.lat, n2.lng], {
+          icon: global.L.divIcon({
+            className: 'dm-leaflet-divicon',
+            html: buildPinBadgeHtml(`To: ${n2.short}`, '#ef4444'),
+            iconSize: [0, 0]
+          })
+        }).addTo(previewLayer);
+
+        global.L.polyline(
+          [
+            [n1.lat, n1.lng],
+            [n2.lat, n2.lng]
+          ],
+          { color: '#3b82f6', weight: 3, opacity: 0.9 }
+        ).addTo(previewLayer);
+        previewMap.fitBounds(
+          [
+            [n1.lat, n1.lng],
+            [n2.lat, n2.lng]
+          ],
+          { padding: [32, 32] }
+        );
+      } else {
+        previewMap.setView([n1.lat, n1.lng], 8);
+      }
+
+      setTimeout(() => previewMap && previewMap.invalidateSize(), 40);
+    },
+
+    renderOrderTrackMap(shipment) {
+      const container = document.getElementById('drawerRouteMap');
+      if (!container || !shipment) return;
+      const n1 = DM.AppState.nodes[shipment.origin];
+      const n2 = DM.AppState.nodes[shipment.dest];
+      if (!n1 || !n2) return;
+
+      const color = (DM.STATUS_STYLES[shipment.status] || DM.STATUS_STYLES['In Transit']).hex;
+
+      if (typeof global.L === 'undefined') {
+        const pct = Math.round(shipment.progress * 100);
+        container.innerHTML = `
+          <div class="h-full flex flex-col justify-center px-4 text-xs text-slate-300">
+            <div class="flex justify-between text-[11px] mb-1">
+              <span class="text-green-400">From: ${n1.name}</span>
+              <span class="text-red-400">To: ${n2.name}</span>
+            </div>
+            <div class="w-full h-2 bg-slate-700 rounded-full overflow-hidden">
+              <div class="h-full" style="width:${pct}%;background:${color};"></div>
+            </div>
+          </div>`;
+        return;
+      }
+
+      if (!drawerMap) {
+        const cfg = DM.MAP_CONFIG || {};
+        drawerMap = global.L.map(container, {
+          center: cfg.initialCenter || [14.8, 76.1],
+          zoom: 6,
+          zoomControl: true,
+          attributionControl: false
+        });
+        global.L.tileLayer(cfg.tileUrl, { maxZoom: 18 }).addTo(drawerMap);
+        drawerLayer = global.L.layerGroup().addTo(drawerMap);
+      }
+
+      drawerLayer.clearLayers();
+
+      // Covered route (coloured line)
+      global.L.polyline(
+        [
+          [n1.lat, n1.lng],
+          [shipment.lat, shipment.lng]
+        ],
+        { color, weight: 4, opacity: 0.95 }
+      ).addTo(drawerLayer);
+
+      // Remaining route (grey dashed line)
+      global.L.polyline(
+        [
+          [shipment.lat, shipment.lng],
+          [n2.lat, n2.lng]
+        ],
+        { color: '#64748b', weight: 3, opacity: 0.85, dashArray: '5 5' }
+      ).addTo(drawerLayer);
+
+      // From / To markers
+      global.L.marker([n1.lat, n1.lng], {
+        icon: global.L.divIcon({
+          className: 'dm-leaflet-divicon',
+          html: buildPinBadgeHtml(`From: ${n1.short}`, '#22c55e'),
+          iconSize: [0, 0]
+        })
+      }).addTo(drawerLayer);
+
+      global.L.marker([n2.lat, n2.lng], {
+        icon: global.L.divIcon({
+          className: 'dm-leaflet-divicon',
+          html: buildPinBadgeHtml(`To: ${n2.short}`, '#ef4444'),
+          iconSize: [0, 0]
+        })
+      }).addTo(drawerLayer);
+
+      // Live position marker
+      if (shipment.status !== 'Delivered') {
+        global.L.circleMarker([shipment.lat, shipment.lng], {
+          radius: 7,
+          color: '#0f172a',
+          weight: 2,
+          fillColor: color,
+          fillOpacity: 1
+        }).addTo(drawerLayer);
+      }
+
+      if (drawerMap._dmFittedId !== shipment.id) {
+        drawerMap.fitBounds(
+          [
+            [n1.lat, n1.lng],
+            [n2.lat, n2.lng]
+          ],
+          { padding: [34, 34] }
+        );
+        drawerMap._dmFittedId = shipment.id;
+      }
+
+      setTimeout(() => drawerMap && drawerMap.invalidateSize(), 40);
     },
 
     closeInspector() {

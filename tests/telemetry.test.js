@@ -79,14 +79,40 @@ test('heartbeat watchdog automatically flags Missing Anomaly and ping recovers i
 
   assert.equal(target.status, 'Missing Anomaly');
   assert.equal(target.heartbeatLost, true);
-  assert.equal(target.speedMph, 0);
+  assert.equal(target.speedKmh, 0);
   assert.ok(events.some((ev) => ev.id === 'DM-101' && ev.type === 'missing'));
 
   // Operator pings GPS to restore signal
   AppState.updateStatus('DM-101', 'ping');
   assert.equal(target.status, 'In Transit');
   assert.equal(target.heartbeatLost, false);
-  assert.ok(target.speedMph > 0);
+  assert.ok(target.speedKmh > 0);
+});
+
+test('drop_heartbeat lets watchdog expire naturally and addShipment rejects insufficient stock', () => {
+  const { AppState } = globalThis.DM;
+  AppState.reset();
+
+  // Stock validation
+  assert.throws(
+    () =>
+      AppState.addShipment({
+        origin: 'kalaburagi',
+        dest: 'central',
+        qty: 2000,
+        paperType: 'A4 Standard',
+        carrier: 'Dunder Fleet Express'
+      }),
+    /Insufficient stock/
+  );
+
+  // Silent GPS drop prevents heartbeat refresh during stepSimulation
+  const s = AppState.updateStatus('DM-101', 'drop_heartbeat');
+  assert.equal(s.silentDrop, true);
+  const futureTime = s.lastHeartbeat + globalThis.DM.HEARTBEAT_TIMEOUT_MS + 500;
+  const events = AppState.stepSimulation(futureTime);
+  assert.equal(s.status, 'Missing Anomaly');
+  assert.ok(events.some((e) => e.id === 'DM-101' && e.type === 'missing'));
 });
 
 test('SSE telemetry server streams snapshots and handles shipment dispatch/actions', async (t) => {
@@ -123,19 +149,38 @@ test('SSE telemetry server streams snapshots and handles shipment dispatch/actio
     setTimeout(() => reject(new Error('Timed out waiting for SSE events')), 3000);
   });
 
-  // 3. Dispatch a new shipment via POST /api/shipments
+  // 3. Dispatch a new shipment via POST /api/shipments (and reject over-stock)
+  const overStockRes = await requestJson(baseUrl, 'POST', '/api/shipments', {
+    origin: 'kalaburagi',
+    dest: 'central',
+    qty: 2000,
+    paperType: 'A4 Standard',
+    carrier: 'Dunder Fleet Express'
+  });
+  assert.equal(overStockRes.status, 400);
+
   const dispatchRes = await requestJson(baseUrl, 'POST', '/api/shipments', {
     origin: 'central',
     dest: 'kalaburagi',
     qty: 250,
     paperType: 'Recycled Eco',
-    carrier: 'Dunder Fleet Express'
+    carrier: 'Dunder Fleet Express',
+    expectedDelivery: '2026-12-24'
   });
   assert.equal(dispatchRes.status, 201);
   const newId = dispatchRes.data.shipment.id;
   assert.ok(newId.startsWith('DM-'));
+  assert.equal(dispatchRes.data.shipment.expectedDelivery, '2026-12-24');
 
-  // 4. Mark delivered via POST /api/shipments/:id/action
+  // 4. Update status + current city via POST /api/shipments/:id/status
+  const statusRes = await requestJson(baseUrl, 'POST', `/api/shipments/${newId}/status`, {
+    status: 'In Transit',
+    cityId: 'hubballi'
+  });
+  assert.equal(statusRes.status, 200);
+  assert.equal(statusRes.data.shipment.currentCity, 'Hubballi');
+
+  // 5. Mark delivered via POST /api/shipments/:id/action
   const deliverRes = await requestJson(baseUrl, 'POST', `/api/shipments/${newId}/action`, {
     action: 'deliver'
   });
@@ -143,7 +188,12 @@ test('SSE telemetry server streams snapshots and handles shipment dispatch/actio
   assert.equal(deliverRes.data.shipment.status, 'Delivered');
   assert.equal(deliverRes.data.shipment.progress, 1);
 
-  // 5. Verify static serving and protected asset boundaries
+  // 6. Verify reset endpoint restores baseline
+  const resetRes = await requestJson(baseUrl, 'POST', '/api/reset');
+  assert.equal(resetRes.status, 200);
+  assert.equal(resetRes.data.snapshot.shipments.length, 6);
+
+  // 7. Verify static serving and protected asset boundaries
   const htmlRes = await requestJson(baseUrl, 'GET', '/index.html');
   assert.equal(htmlRes.status, 200);
   const pkgRes = await requestJson(baseUrl, 'GET', '/package.json');
