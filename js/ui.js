@@ -30,6 +30,26 @@
     reroute: 'border-purple-500/60'
   };
 
+  function buildRowActions(shipment) {
+    const trackBtn = `<button data-track-id="${shipment.id}" title="Open Live Tracking" class="track-btn shrink-0 px-2 py-1 rounded bg-blue-500/15 hover:bg-blue-500/30 border border-blue-500/30 text-blue-300 text-[10px] font-semibold transition">Track</button>`;
+
+    if (shipment.status === 'Delivered') {
+      return trackBtn;
+    }
+
+    const middleBtn =
+      shipment.status === 'Missing Anomaly'
+        ? `<button data-action="ping" data-id="${shipment.id}" title="Ping GPS Signal" class="action-btn shrink-0 px-2 py-1 rounded bg-blue-500/20 hover:bg-blue-500/35 border border-blue-500/40 text-blue-200 text-[10px] font-semibold transition">Ping GPS</button>`
+        : `<button data-action="missing" data-id="${shipment.id}" title="Flag Missing Anomaly" class="action-btn shrink-0 px-2 py-1 rounded bg-red-500/15 hover:bg-red-500/30 border border-red-500/30 text-red-300 text-[10px] font-semibold transition">Missing</button>`;
+
+    return `
+      ${trackBtn}
+      ${middleBtn}
+      <button data-action="reroute" data-id="${shipment.id}" title="Reroute Shipment" class="action-btn shrink-0 px-2 py-1 rounded bg-purple-500/15 hover:bg-purple-500/30 border border-purple-500/30 text-purple-300 text-[10px] font-semibold transition">Reroute</button>
+      <button data-action="deliver" data-id="${shipment.id}" title="Mark Delivered" class="action-btn shrink-0 px-2 py-1 rounded bg-green-500/15 hover:bg-green-500/30 border border-green-500/30 text-green-300 text-[10px] font-semibold transition">Deliver</button>
+    `;
+  }
+
   DM.UI = {
     onShipmentAction: null,
     onPrefillOrder: null,
@@ -202,23 +222,23 @@
 
           return `
             <tr class="hover:bg-slate-700/40 transition">
-              <td class="py-3 px-4 font-mono tabular-nums font-bold text-white whitespace-nowrap">${s.id}</td>
-              <td class="py-3 px-4 text-slate-300 whitespace-nowrap">${s.productType || 'Electronics'}</td>
-              <td class="py-3 px-4 text-white font-medium whitespace-nowrap">
+              <td class="py-3 px-3 font-mono tabular-nums font-bold text-white whitespace-nowrap">${s.id}</td>
+              <td class="py-3 px-3 text-slate-300 whitespace-nowrap">${s.productType || 'Electronics'}</td>
+              <td class="py-3 px-3 text-white font-medium whitespace-nowrap">
                 <div>${s.product || s.cargo}</div>
                 <div class="text-[10px] font-mono tabular-nums text-slate-400 mt-0.5">${hbBadge}</div>
               </td>
-              <td class="py-3 px-4 font-mono tabular-nums text-slate-200 whitespace-nowrap">${s.qty}</td>
-              <td class="py-3 px-4 whitespace-nowrap">
+              <td class="py-3 px-3 font-mono tabular-nums text-slate-200 whitespace-nowrap">${s.qty}</td>
+              <td class="py-3 px-3 whitespace-nowrap">
                 <span class="text-slate-300">${nodes[s.origin].name}</span>
                 <span class="text-slate-500 mx-1">→</span>
                 <span class="text-white font-medium">${nodes[s.dest].name}</span>
               </td>
-              <td class="py-3 px-4 text-slate-200 whitespace-nowrap">
+              <td class="py-3 px-3 text-slate-200 whitespace-nowrap">
                 <div>${s.currentCity || nodes[s.origin].name}</div>
                 <div class="text-[10px] text-slate-400">${s.carrier}</div>
               </td>
-              <td class="py-3 px-4 min-w-[140px]">
+              <td class="py-3 px-3 min-w-[130px]">
                 <div class="flex items-center justify-between text-[11px] mb-1">
                   <span class="font-mono tabular-nums text-slate-300 font-medium">${pct}%</span>
                   <span class="${s.status === 'Missing Anomaly' ? 'text-red-400 font-semibold' : 'text-slate-400'}">${s.eta}</span>
@@ -228,29 +248,15 @@
                 </div>
                 <div class="text-[10px] font-mono tabular-nums text-slate-500 mt-0.5">Target: ${s.expectedDelivery || '—'}</div>
               </td>
-              <td class="py-3 px-4 whitespace-nowrap">
-                <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${st.bg} ${st.text} ${st.border}">
+              <td class="py-3 px-3 whitespace-nowrap">
+                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${st.bg} ${st.text} ${st.border}">
                   <span class="w-1.5 h-1.5 rounded-full" style="background-color:${st.hex};"></span>
                   ${s.status}
                 </span>
               </td>
-              <td class="py-3 px-4 text-right whitespace-nowrap">
-                <div class="inline-flex items-center gap-1">
-                  <button data-track-id="${s.id}" title="Open Live Tracking" class="track-btn px-2 py-1 rounded bg-blue-500/15 hover:bg-blue-500/30 border border-blue-500/30 text-blue-300 text-[10px] font-semibold transition">Track</button>
-                  ${
-                    !isDone
-                      ? `
-                    ${
-                      s.status === 'Missing Anomaly'
-                        ? `<button data-action="ping" data-id="${s.id}" title="Ping GPS Signal" class="action-btn px-2 py-1 rounded bg-blue-500/20 hover:bg-blue-500/35 border border-blue-500/40 text-blue-200 text-[10px] font-semibold transition">Ping GPS</button>`
-                        : `<button data-action="delay" data-id="${s.id}" title="Mark Delayed" class="action-btn px-2 py-1 rounded bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/30 text-amber-300 text-[10px] font-semibold transition">Delay</button>`
-                    }
-                    <button data-action="missing" data-id="${s.id}" title="Flag Missing Anomaly" class="action-btn px-2 py-1 rounded bg-red-500/15 hover:bg-red-500/30 border border-red-500/30 text-red-300 text-[10px] font-semibold transition">Missing</button>
-                    <button data-action="reroute" data-id="${s.id}" title="Reroute Shipment" class="action-btn px-2 py-1 rounded bg-purple-500/15 hover:bg-purple-500/30 border border-purple-500/30 text-purple-300 text-[10px] font-semibold transition">Reroute</button>
-                    <button data-action="deliver" data-id="${s.id}" title="Mark Delivered" class="action-btn px-2 py-1 rounded bg-green-500/15 hover:bg-green-500/30 border border-green-500/30 text-green-300 text-[10px] font-semibold transition">Deliver</button>
-                  `
-                      : `<span class="text-[11px] text-green-400 font-medium ml-1">Locked ✓</span>`
-                  }
+              <td class="py-3 pl-3 pr-4 text-right whitespace-nowrap">
+                <div class="inline-flex items-center justify-end gap-1.5">
+                  ${buildRowActions(s)}
                 </div>
               </td>
             </tr>

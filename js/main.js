@@ -67,6 +67,14 @@
     NetworkMap.toggleZoomLock();
   });
 
+  document.getElementById('mapMaximizeBtn').addEventListener('click', () => {
+    NetworkMap.toggleMaximize();
+  });
+
+  document.getElementById('mapBackdrop').addEventListener('click', () => {
+    NetworkMap.toggleMaximize(false);
+  });
+
   document.getElementById('trackByIdForm').addEventListener('submit', (e) => {
     e.preventDefault();
     const input = document.getElementById('trackIdInput');
@@ -277,6 +285,9 @@
       closeUpdateModal();
       UI.closeTrackingDrawer();
       NetworkMap.closeInspector();
+      if (NetworkMap.isMaximized) {
+        NetworkMap.toggleMaximize(false);
+      }
     }
   });
 
