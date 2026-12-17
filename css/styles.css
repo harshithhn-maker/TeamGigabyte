@@ -87,3 +87,9 @@ body {
 .toast-enter {
   animation: slideIn 0.25s ease-out forwards;
 }
+
+/* Smooth real-time GPS marker interpolation on SVG network map */
+.shipment-item {
+  transition: transform 0.85s linear;
+}
+

@@ -1,0 +1,13 @@
+{
+  "name": "dunder-mifflin-command-center",
+  "version": "1.1.0",
+  "description": "Dunder Mifflin Supply Chain Command Center with real-time SSE GPS telemetry",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test tests/telemetry.test.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

@@ -13,6 +13,8 @@
     });
   };
 
+  DM.HEARTBEAT_TIMEOUT_MS = 12000;
+
   DM.NETWORK_NODES = {
     central: {
       id: 'central',
@@ -20,6 +22,8 @@
       short: 'HQ-WH',
       x: 400,
       y: 195,
+      lat: 40.6084,
+      lng: -75.4902,
       stock: 4200,
       capacity: 5000,
       role: 'Distribution Hub'
@@ -30,6 +34,8 @@
       short: 'SCR',
       x: 180,
       y: 115,
+      lat: 41.4090,
+      lng: -75.6624,
       stock: 1150,
       capacity: 2000,
       role: 'Regional Branch'
@@ -40,6 +46,8 @@
       short: 'UTC',
       x: 210,
       y: 295,
+      lat: 43.1009,
+      lng: -75.2327,
       stock: 680,
       capacity: 1600,
       role: 'Regional Branch'
@@ -50,6 +58,8 @@
       short: 'STM',
       x: 635,
       y: 285,
+      lat: 41.0534,
+      lng: -73.5387,
       stock: 1420,
       capacity: 2000,
       role: 'Regional Branch'
@@ -60,10 +70,40 @@
       short: 'NSH',
       x: 615,
       y: 95,
+      lat: 42.7654,
+      lng: -71.4676,
       stock: 490,
       capacity: 1500,
       role: 'Regional Branch'
     }
+  };
+
+  DM.computeGeoPosition = function computeGeoPosition(originId, destId, progress) {
+    const n1 = DM.NETWORK_NODES[originId];
+    const n2 = DM.NETWORK_NODES[destId];
+    if (!n1 || !n2) return { lat: 41.409, lng: -75.6624 };
+    const t = Math.max(0, Math.min(1, progress));
+    return {
+      lat: Number((n1.lat + (n2.lat - n1.lat) * t).toFixed(4)),
+      lng: Number((n1.lng + (n2.lng - n1.lng) * t).toFixed(4))
+    };
+  };
+
+  DM.computeHeading = function computeHeading(originId, destId) {
+    const n1 = DM.NETWORK_NODES[originId];
+    const n2 = DM.NETWORK_NODES[destId];
+    if (!n1 || !n2) return 'N 0°';
+    const dLng = ((n2.lng - n1.lng) * Math.PI) / 180;
+    const lat1 = (n1.lat * Math.PI) / 180;
+    const lat2 = (n2.lat * Math.PI) / 180;
+    const y = Math.sin(dLng) * Math.cos(lat2);
+    const x =
+      Math.cos(lat1) * Math.sin(lat2) -
+      Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+    const deg = Math.round(((Math.atan2(y, x) * 180) / Math.PI + 360) % 360);
+    const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+    const compass = dirs[Math.round(deg / 45) % 8];
+    return `${compass} ${deg}°`;
   };
 
   DM.NETWORK_EDGES = [
@@ -95,6 +135,33 @@
     'Rerouted':        { bg: 'bg-violet-500/20',  text: 'text-violet-300',  border: 'border-violet-500/40',  hex: '#a78bfa' },
     'Delivered':       { bg: 'bg-emerald-500/20', text: 'text-emerald-300', border: 'border-emerald-500/40', hex: '#10b981' }
   };
+
+  function enrichInitialShipment(s) {
+    const geo = DM.computeGeoPosition(s.origin, s.dest, s.progress);
+    const now = Date.now();
+    const isMissing = s.status === 'Missing Anomaly';
+    const isDone = s.status === 'Delivered';
+    const speedMph = isMissing || isDone ? 0 : s.status === 'Delayed' ? 24 : 58;
+    return {
+      ...s,
+      lat: geo.lat,
+      lng: geo.lng,
+      speedMph,
+      heading: DM.computeHeading(s.origin, s.dest),
+      lastHeartbeat: isMissing ? now - (DM.HEARTBEAT_TIMEOUT_MS + 2000) : now,
+      heartbeatLost: isMissing,
+      breadcrumbs: [
+        {
+          progress: s.progress,
+          lat: geo.lat,
+          lng: geo.lng,
+          speedMph,
+          status: s.status,
+          time: s.lastUpdate
+        }
+      ]
+    };
+  }
 
   DM.INITIAL_SHIPMENTS = [
     {
@@ -169,5 +236,5 @@
       eta: 'Arrived',
       lastUpdate: DM.formatTime()
     }
-  ];
-})(window);
+  ].map(enrichInitialShipment);
+})(typeof window !== 'undefined' ? window : globalThis);

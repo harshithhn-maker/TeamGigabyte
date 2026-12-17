@@ -1,0 +1,136 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+
+const { createTelemetryServer } = require('../server.js');
+
+function requestJson(baseUrl, method, path, body) {
+  return new Promise((resolve, reject) => {
+    const url = new URL(path, baseUrl);
+    const payload = body ? JSON.stringify(body) : null;
+    const req = http.request(
+      url,
+      {
+        method,
+        headers: payload
+          ? {
+              'Content-Type': 'application/json',
+              'Content-Length': Buffer.byteLength(payload)
+            }
+          : {}
+      },
+      (res) => {
+        let raw = '';
+        res.on('data', (chunk) => (raw += chunk));
+        res.on('end', () => {
+          try {
+            resolve({ status: res.statusCode, data: raw ? JSON.parse(raw) : null });
+          } catch {
+            resolve({ status: res.statusCode, data: raw });
+          }
+        });
+      }
+    );
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+test('computeGeoPosition interpolates coordinates and computeHeading returns compass bearing', () => {
+  const DM = globalThis.DM;
+  const start = DM.computeGeoPosition('central', 'scranton', 0);
+  const end = DM.computeGeoPosition('central', 'scranton', 1);
+  const mid = DM.computeGeoPosition('central', 'scranton', 0.5);
+
+  assert.equal(start.lat, DM.NETWORK_NODES.central.lat);
+  assert.equal(end.lat, DM.NETWORK_NODES.scranton.lat);
+  assert.ok(mid.lat > start.lat && mid.lat < end.lat);
+
+  const heading = DM.computeHeading('central', 'nashua');
+  assert.match(heading, /^(N|NE|E|SE|S|SW|W|NW)\s+\d+°$/);
+});
+
+test('heartbeat watchdog automatically flags Missing Anomaly and ping recovers it', () => {
+  const { AppState } = globalThis.DM;
+  const target = AppState.shipments.find((s) => s.id === 'DM-101');
+  assert.ok(target);
+
+  // Simulate silent GPS drop older than 12s
+  target.lastHeartbeat = Date.now() - (globalThis.DM.HEARTBEAT_TIMEOUT_MS + 3000);
+  const events = AppState.stepSimulation(Date.now());
+
+  assert.equal(target.status, 'Missing Anomaly');
+  assert.equal(target.heartbeatLost, true);
+  assert.equal(target.speedMph, 0);
+  assert.ok(events.some((ev) => ev.id === 'DM-101' && ev.type === 'missing'));
+
+  // Operator pings GPS to restore signal
+  AppState.updateStatus('DM-101', 'ping');
+  assert.equal(target.status, 'In Transit');
+  assert.equal(target.heartbeatLost, false);
+  assert.ok(target.speedMph > 0);
+});
+
+test('SSE telemetry server streams snapshots and handles shipment dispatch/actions', async (t) => {
+  const server = createTelemetryServer({ tickIntervalMs: 150 });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  // 1. Verify initial state endpoint
+  const stateRes = await requestJson(baseUrl, 'GET', '/api/state');
+  assert.equal(stateRes.status, 200);
+  assert.ok(Array.isArray(stateRes.data.shipments));
+  assert.ok(stateRes.data.shipments.length >= 6);
+
+  // 2. Verify SSE stream emits snapshot and tick events
+  await new Promise((resolve, reject) => {
+    const req = http.get(`${baseUrl}/api/stream`, (res) => {
+      assert.equal(res.statusCode, 200);
+      assert.match(res.headers['content-type'], /text\/event-stream/);
+      let buffer = '';
+      res.on('data', (chunk) => {
+        buffer += chunk.toString();
+        if (buffer.includes('event: snapshot') && buffer.includes('event: tick')) {
+          req.destroy();
+          resolve();
+        }
+      });
+    });
+    req.on('error', (err) => {
+      if (err.code !== 'ECONNRESET') reject(err);
+    });
+    setTimeout(() => reject(new Error('Timed out waiting for SSE events')), 3000);
+  });
+
+  // 3. Dispatch a new shipment via POST /api/shipments
+  const dispatchRes = await requestJson(baseUrl, 'POST', '/api/shipments', {
+    origin: 'central',
+    dest: 'nashua',
+    qty: 250,
+    paperType: 'Recycled Eco',
+    carrier: 'Dunder Fleet Express'
+  });
+  assert.equal(dispatchRes.status, 201);
+  const newId = dispatchRes.data.shipment.id;
+  assert.ok(newId.startsWith('DM-'));
+
+  // 4. Mark delivered via POST /api/shipments/:id/action
+  const deliverRes = await requestJson(baseUrl, 'POST', `/api/shipments/${newId}/action`, {
+    action: 'deliver'
+  });
+  assert.equal(deliverRes.status, 200);
+  assert.equal(deliverRes.data.shipment.status, 'Delivered');
+  assert.equal(deliverRes.data.shipment.progress, 1);
+
+  // 5. Verify static serving and protected asset boundaries
+  const htmlRes = await requestJson(baseUrl, 'GET', '/index.html');
+  assert.equal(htmlRes.status, 200);
+  const pkgRes = await requestJson(baseUrl, 'GET', '/package.json');
+  assert.equal(pkgRes.status, 404);
+  const serverRes = await requestJson(baseUrl, 'GET', '/server.js');
+  assert.equal(serverRes.status, 404);
+});

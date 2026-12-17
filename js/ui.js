@@ -1,5 +1,5 @@
 // ============================================================
-// UI Renderers: KPIs, SDG Strip, Logs, Toasts, Filters, Table, Inventory
+// UI Renderers: KPIs, SDG Strip, Logs, Toasts, Table & Tracking Drawer
 // ============================================================
 (function (global) {
   const DM = (global.DM = global.DM || {});
@@ -33,29 +33,21 @@
   DM.UI = {
     onShipmentAction: null,
 
-    addLog(message, type = 'info') {
-      const entry = DM.AppState.addLog(message, type);
+    renderLogs() {
       const eventLogEl = document.getElementById('eventLog');
-
-      const item = document.createElement('div');
-      item.className = `border-l-2 rounded-r-lg px-2.5 py-2 ${LOG_COLORS[type] || LOG_COLORS.info}`;
-      item.innerHTML = `
-        <div class="flex items-center justify-between text-[10px] opacity-75 mb-0.5">
-          <span class="font-bold tracking-wider">${LOG_BADGES[type] || 'SYS'}</span>
-          <span class="font-mono">${entry.timestamp}</span>
-        </div>
-        <div class="leading-snug">${entry.message}</div>
-      `;
-      eventLogEl.prepend(item);
-
-      while (eventLogEl.children.length > 40) {
-        eventLogEl.removeChild(eventLogEl.lastChild);
-      }
-    },
-
-    clearLogDOM() {
-      DM.AppState.clearLogs();
-      document.getElementById('eventLog').innerHTML = '';
+      eventLogEl.innerHTML = DM.AppState.logs
+        .map(
+          (entry) => `
+          <div class="border-l-2 rounded-r-lg px-2.5 py-2 ${LOG_COLORS[entry.type] || LOG_COLORS.info}">
+            <div class="flex items-center justify-between text-[10px] opacity-75 mb-0.5">
+              <span class="font-bold tracking-wider">${LOG_BADGES[entry.type] || 'SYS'}</span>
+              <span class="font-mono">${entry.timestamp}</span>
+            </div>
+            <div class="leading-snug">${entry.message}</div>
+          </div>
+        `
+        )
+        .join('');
     },
 
     showToast(title, message, type = 'info') {
@@ -72,6 +64,30 @@
         toast.style.transition = 'opacity 0.3s ease';
         setTimeout(() => toast.remove(), 300);
       }, 3800);
+    },
+
+    updateSimControls() {
+      const running = DM.AppState.isSimRunning;
+      const mode = DM.AppState.transportMode;
+
+      document.getElementById('liveText').textContent = running
+        ? mode === 'sse'
+          ? 'Stream: SSE LIVE'
+          : 'Stream: LOCAL LIVE'
+        : 'Telemetry: PAUSED';
+
+      document.getElementById('liveBadge').className = running
+        ? 'flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-medium'
+        : 'flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-400 text-xs font-medium';
+
+      document.getElementById('livePing').classList.toggle('hidden', !running);
+      document.getElementById('liveDot').className = running
+        ? 'relative inline-flex rounded-full h-2 w-2 bg-emerald-500'
+        : 'relative inline-flex rounded-full h-2 w-2 bg-slate-500';
+
+      document.getElementById('pauseIcon').classList.toggle('hidden', !running);
+      document.getElementById('playIcon').classList.toggle('hidden', running);
+      document.getElementById('toggleSimLabel').textContent = running ? 'Pause Sim' : 'Resume Sim';
     },
 
     updateKPIs() {
@@ -134,16 +150,26 @@
       }
       emptyState.classList.add('hidden');
 
+      const now = Date.now();
       tbody.innerHTML = filtered
         .map((s) => {
           const st = DM.STATUS_STYLES[s.status] || DM.STATUS_STYLES['In Transit'];
           const pct = Math.round(s.progress * 100);
           const isDone = s.status === 'Delivered';
+          const hbAgeSec = Math.max(0, Math.round((now - (s.lastHeartbeat || now)) / 1000));
+          const hbBadge = isDone
+            ? '<span class="text-emerald-400">Arrived</span>'
+            : s.heartbeatLost
+              ? `<span class="text-rose-400 font-semibold">TIMEOUT (${hbAgeSec}s)</span>`
+              : `<span class="text-sky-300">${s.lat}, ${s.lng} · ${s.speedMph} mph</span>`;
 
           return `
             <tr class="hover:bg-slate-800/40 transition">
               <td class="py-3 px-4 font-mono font-bold text-white whitespace-nowrap">${s.id}</td>
-              <td class="py-3 px-4 text-slate-200 whitespace-nowrap">${s.cargo}</td>
+              <td class="py-3 px-4 text-slate-200 whitespace-nowrap">
+                <div>${s.cargo}</div>
+                <div class="text-[10px] font-mono text-slate-400 mt-0.5">${hbBadge}</div>
+              </td>
               <td class="py-3 px-4 whitespace-nowrap">
                 <span class="text-slate-300">${nodes[s.origin].name}</span>
                 <span class="text-slate-500 mx-1">→</span>
@@ -168,15 +194,20 @@
               <td class="py-3 px-4 font-mono text-[11px] text-slate-400 whitespace-nowrap">${s.lastUpdate}</td>
               <td class="py-3 px-4 text-right whitespace-nowrap">
                 <div class="inline-flex items-center gap-1">
+                  <button data-track-id="${s.id}" title="Open Live Tracking" class="track-btn px-2 py-1 rounded bg-sky-500/15 hover:bg-sky-500/30 border border-sky-500/30 text-sky-300 text-[10px] font-semibold transition">Track</button>
                   ${
                     !isDone
                       ? `
-                    <button data-action="delay" data-id="${s.id}" title="Mark Delayed" class="action-btn px-2 py-1 rounded bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/30 text-amber-300 text-[10px] font-semibold transition">Delay</button>
+                    ${
+                      s.status === 'Missing Anomaly'
+                        ? `<button data-action="ping" data-id="${s.id}" title="Ping GPS Signal" class="action-btn px-2 py-1 rounded bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-500/40 text-cyan-200 text-[10px] font-semibold transition">Ping GPS</button>`
+                        : `<button data-action="delay" data-id="${s.id}" title="Mark Delayed" class="action-btn px-2 py-1 rounded bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/30 text-amber-300 text-[10px] font-semibold transition">Delay</button>`
+                    }
                     <button data-action="missing" data-id="${s.id}" title="Flag Missing Anomaly" class="action-btn px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 text-[10px] font-semibold transition">Missing</button>
                     <button data-action="reroute" data-id="${s.id}" title="Reroute Shipment" class="action-btn px-2 py-1 rounded bg-violet-500/15 hover:bg-violet-500/30 border border-violet-500/30 text-violet-300 text-[10px] font-semibold transition">Reroute</button>
                     <button data-action="deliver" data-id="${s.id}" title="Mark Delivered" class="action-btn px-2 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/30 border border-emerald-500/30 text-emerald-300 text-[10px] font-semibold transition">Deliver</button>
                   `
-                      : `<span class="text-[11px] text-emerald-400 font-medium">Verified ✓</span>`
+                      : `<span class="text-[11px] text-emerald-400 font-medium ml-1">Verified ✓</span>`
                   }
                 </div>
               </td>
@@ -192,6 +223,100 @@
           }
         });
       });
+
+      tbody.querySelectorAll('.track-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.openTrackingDrawer(btn.dataset.trackId);
+        });
+      });
+    },
+
+    openTrackingDrawer(shipmentId) {
+      DM.AppState.selectedShipmentId = shipmentId;
+      document.getElementById('trackingDrawer').classList.remove('hidden');
+      this.renderTrackingDrawer();
+      DM.Map.render();
+    },
+
+    closeTrackingDrawer() {
+      DM.AppState.selectedShipmentId = null;
+      document.getElementById('trackingDrawer').classList.add('hidden');
+      DM.Map.render();
+    },
+
+    renderTrackingDrawer() {
+      const id = DM.AppState.selectedShipmentId;
+      if (!id) return;
+
+      const s = DM.AppState.shipments.find((item) => item.id === id);
+      if (!s) {
+        this.closeTrackingDrawer();
+        return;
+      }
+
+      const { nodes } = DM.AppState;
+      const st = DM.STATUS_STYLES[s.status] || DM.STATUS_STYLES['In Transit'];
+      const pct = Math.round(s.progress * 100);
+      const hbAgeSec = Math.max(0, Math.round((Date.now() - (s.lastHeartbeat || Date.now())) / 1000));
+      const isDone = s.status === 'Delivered';
+
+      document.getElementById('drawerShipmentId').textContent = s.id;
+      document.getElementById('drawerCargo').textContent = `${s.cargo} · ${s.carrier}`;
+      document.getElementById('drawerRoute').textContent = `${nodes[s.origin].name} → ${nodes[s.dest].name}`;
+      document.getElementById('drawerStatusBadge').innerHTML = `
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${st.bg} ${st.text} ${st.border}">
+          <span class="w-1.5 h-1.5 rounded-full" style="background-color:${st.hex};"></span>
+          ${s.status}
+        </span>
+      `;
+      document.getElementById('drawerGps').textContent = `${s.lat}, ${s.lng}`;
+      document.getElementById('drawerSpeed').textContent = `${s.speedMph} mph`;
+      document.getElementById('drawerHeading').textContent = s.heading || 'N/A';
+      document.getElementById('drawerHeartbeat').innerHTML = isDone
+        ? '<span class="text-emerald-400">Trip Complete</span>'
+        : s.heartbeatLost
+          ? `<span class="text-rose-400 font-bold">TIMEOUT (${hbAgeSec}s)</span>`
+          : `<span class="text-emerald-400">Healthy (${hbAgeSec}s ago)</span>`;
+      document.getElementById('drawerProgressLabel').textContent = `${pct}% · ETA ${s.eta}`;
+      document.getElementById('drawerProgressBar').style.width = `${pct}%`;
+      document.getElementById('drawerProgressBar').style.backgroundColor = st.hex;
+
+      const actionsEl = document.getElementById('drawerActions');
+      actionsEl.innerHTML = isDone
+        ? `<div class="text-xs text-emerald-400 font-semibold">Shipment delivered and stock updated at ${nodes[s.dest].name}.</div>`
+        : `
+          <button data-drawer-action="ping" class="px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-200 text-[11px] font-semibold transition">Ping GPS</button>
+          <button data-drawer-action="delay" class="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/30 text-amber-300 text-[11px] font-semibold transition">Delay</button>
+          <button data-drawer-action="reroute" class="px-2.5 py-1.5 rounded-lg bg-violet-500/15 hover:bg-violet-500/30 border border-violet-500/30 text-violet-300 text-[11px] font-semibold transition">Reroute</button>
+          <button data-drawer-action="deliver" class="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/30 border border-emerald-500/30 text-emerald-300 text-[11px] font-semibold transition">Deliver</button>
+        `;
+
+      actionsEl.querySelectorAll('[data-drawer-action]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (typeof this.onShipmentAction === 'function') {
+            this.onShipmentAction(s.id, btn.dataset.drawerAction);
+          }
+        });
+      });
+
+      const timelineEl = document.getElementById('drawerTimeline');
+      const crumbs = Array.isArray(s.breadcrumbs) ? s.breadcrumbs : [];
+      timelineEl.innerHTML = crumbs.length
+        ? crumbs
+            .map(
+              (b) => `
+              <div class="relative pl-4 pb-3 border-l border-slate-700 last:pb-0">
+                <span class="absolute -left-[5px] top-1 w-2 h-2 rounded-full bg-blue-400"></span>
+                <div class="flex items-center justify-between text-[11px]">
+                  <span class="font-semibold text-white">${b.status} (${Math.round(b.progress * 100)}%)</span>
+                  <span class="font-mono text-slate-400">${b.time}</span>
+                </div>
+                <div class="text-[11px] font-mono text-slate-400 mt-0.5">${b.lat}, ${b.lng} · ${b.speedMph} mph</div>
+              </div>
+            `
+            )
+            .join('')
+        : '<div class="text-xs text-slate-500">No telemetry breadcrumbs yet.</div>';
     },
 
     renderInventory() {
@@ -221,10 +346,13 @@
     },
 
     renderAll() {
+      this.updateSimControls();
       this.updateKPIs();
       DM.Map.render();
       this.renderTable();
       this.renderInventory();
+      this.renderLogs();
+      this.renderTrackingDrawer();
     }
   };
 })(window);
