@@ -1,0 +1,15 @@
+# Environment secrets (API keys belong strictly in .env, never in Git)
+.env
+.env.*
+!.env.example
+
+# Local SQLite database & WAL files
+shipments.db
+shipments.db-*
+*.db
+*.db-*
+
+# Dependencies & logs
+node_modules/
+*.log
+
