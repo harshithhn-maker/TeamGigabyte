@@ -169,6 +169,7 @@
               <button id="mapModeGeoBtn" type="button" class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-blue-600 text-white transition">Live Map (OSM)</button>
               <button id="mapModeSvgBtn" type="button" class="px-2 py-0.5 rounded-md text-[10px] font-semibold text-slate-400 hover:text-white transition">Topology SVG</button>
             </div>
+            <button id="mapZoomLockBtn" type="button" title="Lock or unlock map zoom" class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-900 text-slate-300 border border-slate-700 hover:text-white transition">Lock Zoom</button>
             <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-blue-500"></span>In Transit</span>
             <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>Delayed</span>
             <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-red-500"></span>Missing</span>
@@ -236,9 +237,16 @@
           </div>
           <p class="text-[11px] text-slate-400">Real-time tracking with route map, tracking history, and status overrides.</p>
         </div>
-        <!-- Filter Pills -->
-        <div id="filterBar" class="flex flex-wrap items-center gap-1.5">
-          <!-- Populated by JS -->
+        <!-- Track by ID + Filter Pills -->
+        <div class="flex flex-wrap items-center gap-2">
+          <form id="trackByIdForm" class="flex items-center gap-1.5">
+            <input id="trackIdInput" list="shipmentIdList" type="text" placeholder="Track ID (e.g. DM-101)" class="w-40 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-[11px] font-mono tabular-nums text-white placeholder-slate-500 focus:outline-none focus:border-blue-500" />
+            <datalist id="shipmentIdList"></datalist>
+            <button id="trackIdSubmitBtn" type="submit" class="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold transition">Track ID</button>
+          </form>
+          <div id="filterBar" class="flex flex-wrap items-center gap-1.5">
+            <!-- Populated by JS -->
+          </div>
         </div>
       </div>
 
@@ -335,7 +343,7 @@
             <select id="usageItemSelect" class="sm:col-span-2 bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-white"></select>
             <input id="usageQtyInput" type="number" min="1" value="10" placeholder="Qty used" class="bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 font-mono tabular-nums text-white" required />
           </div>
-          <p class="text-[11px] text-slate-400">Deducts from stock on hand and updates average daily usage and run-out date.</p>
+          <p class="text-[11px] text-slate-400">Logs daily usage to update average daily usage and run-out date (does not deduct from stock on hand).</p>
           <button type="submit" class="px-3 py-1.5 rounded bg-purple-600 hover:bg-purple-500 text-white font-semibold transition">Log Usage</button>
         </form>
       </div>

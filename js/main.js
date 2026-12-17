@@ -63,6 +63,26 @@
     NetworkMap.setMode('svg');
   });
 
+  document.getElementById('mapZoomLockBtn').addEventListener('click', () => {
+    NetworkMap.toggleZoomLock();
+  });
+
+  document.getElementById('trackByIdForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = document.getElementById('trackIdInput');
+    const query = (input.value || '').trim().toUpperCase();
+    if (!query) {
+      UI.showToast('Enter Tracking ID', 'Type a shipment ID such as DM-101.', 'info');
+      return;
+    }
+    const match = AppState.shipments.find((s) => s.id.toUpperCase() === query);
+    if (!match) {
+      UI.showToast('Shipment Not Found', `No shipment found with ID "${query}".`, 'missing');
+      return;
+    }
+    UI.openTrackingDrawer(match.id);
+  });
+
   // Product cascading dropdowns (New Shipment + Restock Entry)
   UI.populateProductDropdowns('formProductType', 'formProduct');
   UI.populateProductDropdowns('restockProductType', 'restockProduct');
@@ -240,7 +260,11 @@
     e.preventDefault();
     try {
       const restockId = document.getElementById('usageItemSelect').value;
-      const qtyUsed = parseInt(document.getElementById('usageQtyInput').value, 10) || 1;
+      const qtyUsed = parseInt(document.getElementById('usageQtyInput').value, 10);
+      if (!Number.isFinite(qtyUsed) || qtyUsed <= 0) {
+        UI.showToast('Invalid Usage', 'Usage quantity must be a positive number (> 0).', 'missing');
+        return;
+      }
       await Telemetry.logRestockUsage(restockId, qtyUsed);
     } catch (err) {
       UI.showToast('Usage Error', err.message, 'missing');

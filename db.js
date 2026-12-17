@@ -566,10 +566,15 @@ function initDatabase(dbPath, seedConfig) {
     const item = db.prepare('SELECT * FROM restock_items WHERE id = ?').get(restockId);
     if (!item) return null;
 
+    const used = Number(qtyUsed);
+    if (!Number.isFinite(used) || used <= 0) {
+      throw new Error('Usage quantity must be a positive number.');
+    }
+
     const dateStr = loggedDate || new Date().toISOString().slice(0, 10);
     db.prepare('INSERT INTO usage_logs (restock_id, qty_used, logged_date, logged_at) VALUES (?, ?, ?, ?)').run(
       restockId,
-      qtyUsed,
+      used,
       dateStr,
       Date.now()
     );
@@ -577,16 +582,14 @@ function initDatabase(dbPath, seedConfig) {
     const stats = db
       .prepare('SELECT SUM(qty_used) AS total, COUNT(DISTINCT logged_date) AS days FROM usage_logs WHERE restock_id = ?')
       .get(restockId);
-    const avgDaily = stats && stats.days > 0 ? Number((stats.total / stats.days).toFixed(1)) : qtyUsed;
-    const nextStock = Math.max(0, Number(item.stock_on_hand) - qtyUsed);
+    const avgDaily = stats && stats.days > 0 ? Number((stats.total / stats.days).toFixed(1)) : used;
 
-    db.prepare('UPDATE restock_items SET stock_on_hand = ?, avg_daily_usage = ?, updated_at = ? WHERE id = ?').run(
-      nextStock,
+    db.prepare('UPDATE restock_items SET avg_daily_usage = ?, updated_at = ? WHERE id = ?').run(
       avgDaily,
       Date.now(),
       restockId
     );
-    return { nextStock, avgDaily };
+    return { stockOnHand: Number(item.stock_on_hand), avgDaily };
   }
 
   function resetDatabase(appState) {

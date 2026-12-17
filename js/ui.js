@@ -271,6 +271,13 @@
           this.openTrackingDrawer(btn.dataset.trackId);
         });
       });
+
+      const idList = document.getElementById('shipmentIdList');
+      if (idList) {
+        idList.innerHTML = shipments
+          .map((s) => `<option value="${s.id}">${s.product || s.cargo} → ${nodes[s.dest].name}</option>`)
+          .join('');
+      }
     },
 
     renderRestock() {

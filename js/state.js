@@ -461,8 +461,10 @@
       const idx = this.restockItems.findIndex((r) => r.id === restockId);
       if (idx < 0) return null;
       const item = this.restockItems[idx];
-      const used = Math.max(1, Number(qtyUsed || 0));
-      item.stockOnHand = Math.max(0, Number(item.stockOnHand) - used);
+      const used = Number(qtyUsed);
+      if (!Number.isFinite(used) || used <= 0) {
+        throw new Error('Usage quantity must be a positive number.');
+      }
       item.avgDailyUsage = item.avgDailyUsage > 0 ? Number(((item.avgDailyUsage + used) / 2).toFixed(1)) : used;
       this.recomputeRestock();
       return this.restockItems[idx];

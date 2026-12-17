@@ -334,9 +334,9 @@ function createTelemetryServer(options = {}) {
     if (req.method === 'POST' && urlPath === '/api/restock/usage') {
       try {
         const body = await readJsonBody(req);
-        const qtyUsed = Math.max(1, parseInt(body.qtyUsed, 10) || 0);
-        if (!body.restockId || qtyUsed <= 0) {
-          return sendJson(res, 400, { error: 'Restock item and positive usage quantity are required.' });
+        const qtyUsed = parseInt(body.qtyUsed, 10);
+        if (!body.restockId || !Number.isFinite(qtyUsed) || qtyUsed <= 0) {
+          return sendJson(res, 400, { error: 'Restock item and positive usage quantity (> 0) are required.' });
         }
         const logged = dbLayer.logRestockUsage(body.restockId, qtyUsed, body.loggedDate);
         if (!logged) {

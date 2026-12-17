@@ -24,7 +24,13 @@
     attribution:
       '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     initialCenter: [14.8, 76.1],
-    initialZoom: 7
+    initialZoom: 7,
+    minZoom: 6,
+    maxZoom: 18,
+    maxBounds: [
+      [10.5, 72.5],
+      [19.5, 79.8]
+    ]
   };
 
   DM.NETWORK_NODES = {

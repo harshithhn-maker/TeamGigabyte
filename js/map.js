@@ -119,6 +119,13 @@
     leafletMap = global.L.map(container, {
       center: cfg.initialCenter || [14.8, 76.1],
       zoom: cfg.initialZoom || 7,
+      minZoom: cfg.minZoom || 6,
+      maxZoom: cfg.maxZoom || 18,
+      maxBounds: cfg.maxBounds || [
+        [10.5, 72.5],
+        [19.5, 79.8]
+      ],
+      maxBoundsViscosity: 0.9,
       zoomControl: true
     });
 
@@ -422,7 +429,38 @@
   DM.Map = {
     mode: initialMode,
     userSelectedSvg: false,
+    zoomLocked: false,
     onOpenTracking: null,
+
+    toggleZoomLock() {
+      this.zoomLocked = !this.zoomLocked;
+      if (leafletMap) {
+        if (this.zoomLocked) {
+          leafletMap.scrollWheelZoom.disable();
+          leafletMap.doubleClickZoom.disable();
+          leafletMap.touchZoom.disable();
+          leafletMap.boxZoom.disable();
+          if (leafletMap.zoomControl) leafletMap.zoomControl.remove();
+          leafletMap.setMinZoom(leafletMap.getZoom());
+        } else {
+          const cfg = DM.MAP_CONFIG || {};
+          leafletMap.setMinZoom(cfg.minZoom || 6);
+          leafletMap.scrollWheelZoom.enable();
+          leafletMap.doubleClickZoom.enable();
+          leafletMap.touchZoom.enable();
+          leafletMap.boxZoom.enable();
+          if (leafletMap.zoomControl) leafletMap.zoomControl.addTo(leafletMap);
+        }
+      }
+      const btn = document.getElementById('mapZoomLockBtn');
+      if (btn) {
+        btn.textContent = this.zoomLocked ? 'Zoom Locked' : 'Lock Zoom';
+        btn.className = this.zoomLocked
+          ? 'px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-600 text-white border border-amber-500 transition'
+          : 'px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-900 text-slate-300 border border-slate-700 hover:text-white transition';
+      }
+      return this.zoomLocked;
+    },
 
     onLeafletReady() {
       if (!this.userSelectedSvg && (DM.MAP_CONFIG?.defaultMode || 'geo') === 'geo') {
@@ -480,6 +518,13 @@
         previewMap = global.L.map(container, {
           center: cfg.initialCenter || [14.8, 76.1],
           zoom: 6,
+          minZoom: cfg.minZoom || 6,
+          maxZoom: cfg.maxZoom || 18,
+          maxBounds: cfg.maxBounds || [
+            [10.5, 72.5],
+            [19.5, 79.8]
+          ],
+          maxBoundsViscosity: 0.9,
           zoomControl: false,
           attributionControl: false
         });
@@ -555,6 +600,13 @@
         drawerMap = global.L.map(container, {
           center: cfg.initialCenter || [14.8, 76.1],
           zoom: 6,
+          minZoom: cfg.minZoom || 6,
+          maxZoom: cfg.maxZoom || 18,
+          maxBounds: cfg.maxBounds || [
+            [10.5, 72.5],
+            [19.5, 79.8]
+          ],
+          maxBoundsViscosity: 0.9,
           zoomControl: true,
           attributionControl: false
         });

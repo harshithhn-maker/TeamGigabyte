@@ -42,10 +42,12 @@ function requestJson(baseUrl, method, urlPath, body) {
   });
 }
 
-test('MAP_CONFIG & PRODUCT_CATALOG cover Karnataka nodes, semantic colors, and 5 categories', () => {
+test('MAP_CONFIG & PRODUCT_CATALOG cover Karnataka nodes, zoom lock, semantic colors, and 5 categories', () => {
   const { MAP_CONFIG, NETWORK_NODES, STATUS_STYLES, PRODUCT_CATALOG } = globalThis.DM;
   assert.ok(MAP_CONFIG);
   assert.equal(MAP_CONFIG.tileUrl, 'https://tile.openstreetmap.org/{z}/{x}/{y}.png');
+  assert.equal(MAP_CONFIG.minZoom, 6);
+  assert.equal(MAP_CONFIG.maxBounds.length, 2);
   assert.deepEqual(Object.keys(NETWORK_NODES), ['central', 'mysuru', 'mangaluru', 'hubballi', 'kalaburagi']);
   for (const node of Object.values(NETWORK_NODES)) {
     assert.ok(node.lat >= 11.5 && node.lat <= 18.5);
@@ -222,6 +224,12 @@ test('SQLite SSE server supports shipments, restock usage, delivered lock, and S
   });
   assert.equal(restockSave.status, 200);
 
+  const badUsageRes = await requestJson(baseUrl, 'POST', '/api/restock/usage', {
+    restockId: 'kalaburagi::Smartphones',
+    qtyUsed: -5
+  });
+  assert.equal(badUsageRes.status, 400);
+
   const usageRes = await requestJson(baseUrl, 'POST', '/api/restock/usage', {
     restockId: 'kalaburagi::Smartphones',
     qtyUsed: 15
@@ -230,7 +238,7 @@ test('SQLite SSE server supports shipments, restock usage, delivered lock, and S
   const trackedItem = usageRes.data.snapshot.restockItems.find(
     (r) => r.id === 'kalaburagi::Smartphones'
   );
-  assert.equal(trackedItem.stockOnHand, 5);
+  assert.equal(trackedItem.stockOnHand, 20);
   assert.equal(trackedItem.avgDailyUsage, 15);
   assert.equal(trackedItem.incomingQty, 30);
   assert.match(trackedItem.recommendation, /Speed up incoming shipment/);
