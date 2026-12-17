@@ -1,5 +1,5 @@
 // ============================================================
-// Application State, Telemetry Helpers & Mutation Methods
+// Application State, Telemetry Helpers, Restock & Mutation Methods
 // ============================================================
 (function (global) {
   const DM = (global.DM = global.DM || {});
@@ -17,6 +17,85 @@
       ...s,
       breadcrumbs: Array.isArray(s.breadcrumbs) ? s.breadcrumbs.map((b) => ({ ...b })) : []
     }));
+  }
+
+  function cloneRestock(list) {
+    return (list || []).map((r) => ({ ...r }));
+  }
+
+  function buildInitialRestock(shipments) {
+    const seen = new Set();
+    const items = [];
+    for (const s of shipments) {
+      const id = `${s.dest}::${s.product}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const def = (DM.INITIAL_RESTOCK_DEFAULTS || {})[id] || {
+        stockOnHand: 35,
+        deliveryDays: 2,
+        safetyDays: 2,
+        avgDailyUsage: 10
+      };
+      items.push({
+        id,
+        branchId: s.dest,
+        productType: s.productType,
+        product: s.product,
+        stockOnHand: def.stockOnHand,
+        deliveryDays: def.deliveryDays,
+        safetyDays: def.safetyDays,
+        avgDailyUsage: def.avgDailyUsage
+      });
+    }
+    return items;
+  }
+
+  function enrichRestockItem(item, shipments) {
+    const incomingShipments = shipments.filter(
+      (s) =>
+        s.status !== 'Delivered' &&
+        s.dest === item.branchId &&
+        s.product.toLowerCase() === item.product.toLowerCase()
+    );
+    const incomingQty = incomingShipments.reduce((sum, s) => sum + (s.qty || 0), 0);
+    const avgDaily = Number(item.avgDailyUsage || 0);
+    const stockOnHand = Number(item.stockOnHand || 0);
+    const deliveryDays = Math.max(1, Number(item.deliveryDays || 2));
+    const safetyDays = Math.max(0, Number(item.safetyDays || 2));
+
+    let daysUntilRunout = null;
+    let runOutDate = 'No usage logged';
+    if (avgDaily > 0) {
+      daysUntilRunout = Number((stockOnHand / avgDaily).toFixed(1));
+      runOutDate = new Date(Date.now() + daysUntilRunout * 86400000).toISOString().slice(0, 10);
+    }
+
+    const targetStock = Math.ceil(avgDaily * (deliveryDays + safetyDays));
+    const suggestedOrderQty = avgDaily > 0 ? Math.max(0, targetStock - (stockOnHand + incomingQty)) : 0;
+
+    let recommendation = 'Healthy';
+    let speedUpShipmentId = null;
+    if (avgDaily > 0) {
+      if (daysUntilRunout <= deliveryDays && incomingQty > 0) {
+        recommendation = `Speed up incoming shipment (${incomingShipments[0].id})`;
+        speedUpShipmentId = incomingShipments[0].id;
+      } else if (suggestedOrderQty > 0) {
+        recommendation = `Order ${suggestedOrderQty} units`;
+      } else if (daysUntilRunout <= deliveryDays + safetyDays && incomingQty > 0) {
+        recommendation = `Monitor / Speed up ${incomingShipments[0].id}`;
+        speedUpShipmentId = incomingShipments[0].id;
+      }
+    }
+
+    return {
+      ...item,
+      incomingQty,
+      daysUntilRunout,
+      runOutDate,
+      suggestedOrderQty,
+      recommendation,
+      speedUpShipmentId
+    };
   }
 
   function pushBreadcrumb(shipment, statusOverride, cityOverride) {
@@ -37,10 +116,13 @@
     }
   }
 
+  const initialShipments = cloneShipments(DM.INITIAL_SHIPMENTS);
+
   DM.AppState = {
     nodes: cloneNodes(DM.NETWORK_NODES),
     edges: DM.NETWORK_EDGES.map((edge) => [...edge]),
-    shipments: cloneShipments(DM.INITIAL_SHIPMENTS),
+    shipments: initialShipments,
+    restockItems: buildInitialRestock(initialShipments).map((r) => enrichRestockItem(r, initialShipments)),
     filter: 'All',
     logs: [],
     nextIdNum: 107,
@@ -49,11 +131,35 @@
     co2SavedKg: 312,
     selectedShipmentId: null,
     transportMode: 'local', // 'sse' | 'local'
+    lastRefreshed: DM.formatTime(),
+
+    recomputeRestock() {
+      // Ensure every shipment destination+product exists in restockItems
+      const existingIds = new Set(this.restockItems.map((r) => r.id));
+      for (const s of this.shipments) {
+        const id = `${s.dest}::${s.product}`;
+        if (!existingIds.has(id)) {
+          existingIds.add(id);
+          this.restockItems.push({
+            id,
+            branchId: s.dest,
+            productType: s.productType,
+            product: s.product,
+            stockOnHand: 35,
+            deliveryDays: 2,
+            safetyDays: 2,
+            avgDailyUsage: 10
+          });
+        }
+      }
+      this.restockItems = this.restockItems.map((r) => enrichRestockItem(r, this.shipments));
+    },
 
     reset() {
       this.nodes = cloneNodes(DM.NETWORK_NODES);
       this.edges = DM.NETWORK_EDGES.map((edge) => [...edge]);
       this.shipments = cloneShipments(DM.INITIAL_SHIPMENTS);
+      this.restockItems = buildInitialRestock(this.shipments).map((r) => enrichRestockItem(r, this.shipments));
       this.filter = 'All';
       this.logs = [];
       this.nextIdNum = 107;
@@ -61,6 +167,7 @@
       this.unitsRebalanced = 1450;
       this.co2SavedKg = 312;
       this.selectedShipmentId = null;
+      this.lastRefreshed = DM.formatTime();
       return this.getSnapshot();
     },
 
@@ -82,15 +189,18 @@
     },
 
     getSnapshot() {
+      this.recomputeRestock();
       return {
         nodes: cloneNodes(this.nodes),
         edges: this.edges.map((e) => [...e]),
         shipments: cloneShipments(this.shipments),
+        restockItems: cloneRestock(this.restockItems),
         logs: this.logs.map((l) => ({ ...l })),
         nextIdNum: this.nextIdNum,
         isSimRunning: this.isSimRunning,
         unitsRebalanced: this.unitsRebalanced,
         co2SavedKg: this.co2SavedKg,
+        lastRefreshed: DM.formatTime(),
         serverTime: Date.now()
       };
     },
@@ -100,41 +210,51 @@
       if (snapshot.nodes) this.nodes = cloneNodes(snapshot.nodes);
       if (snapshot.edges) this.edges = snapshot.edges.map((e) => [...e]);
       if (snapshot.shipments) this.shipments = cloneShipments(snapshot.shipments);
+      if (Array.isArray(snapshot.restockItems)) this.restockItems = cloneRestock(snapshot.restockItems);
       if (Array.isArray(snapshot.logs)) this.logs = snapshot.logs.map((l) => ({ ...l }));
       if (typeof snapshot.nextIdNum === 'number') this.nextIdNum = snapshot.nextIdNum;
       if (typeof snapshot.isSimRunning === 'boolean') this.isSimRunning = snapshot.isSimRunning;
       if (typeof snapshot.unitsRebalanced === 'number') this.unitsRebalanced = snapshot.unitsRebalanced;
       if (typeof snapshot.co2SavedKg === 'number') this.co2SavedKg = snapshot.co2SavedKg;
+      this.lastRefreshed = snapshot.lastRefreshed || DM.formatTime();
     },
 
-    addShipment({ origin, dest, qty, paperType, carrier, expectedDelivery }) {
+    addShipment({ origin, dest, qty, productType, product, paperType, carrier, expectedDelivery }) {
       const originNode = this.nodes[origin];
       if (!originNode || !this.nodes[dest] || origin === dest) {
-        throw new Error('Origin and destination branches must be valid and distinct.');
+        throw new Error('Origin and destination branches must both be chosen and different.');
       }
       if (qty > originNode.stock) {
         throw new Error(
-          `Insufficient stock at ${originNode.name}: requested ${qty} reams, available ${originNode.stock} reams.`
+          `Insufficient stock at ${originNode.name}: requested ${qty}, available ${originNode.stock}.`
         );
       }
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const targetDate = expectedDelivery || new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+      if (targetDate < todayStr) {
+        throw new Error('Expected delivery date must be today or later.');
+      }
 
+      const resolvedType = productType || 'Electronics';
+      const resolvedProduct = product || paperType || 'Laptops';
       const newId = `DM-${this.nextIdNum++}`;
       originNode.stock = originNode.stock - qty;
 
       const geo = DM.computeGeoPosition(origin, dest, 0.04);
       const nowStr = DM.formatTime();
-      const defaultDate = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
       const shipment = {
         id: newId,
-        cargo: `${qty} Reams ${paperType}`,
+        productType: resolvedType,
+        product: resolvedProduct,
+        cargo: `${qty} ${resolvedProduct}`,
         qty,
         origin,
         dest,
         carrier,
-        status: 'Scheduled',
+        status: 'Dispatched',
         progress: 0.04,
         eta: '1h 35m',
-        expectedDelivery: expectedDelivery || defaultDate,
+        expectedDelivery: targetDate,
         currentCity: originNode.name,
         lastUpdate: nowStr,
         lat: geo.lat,
@@ -151,19 +271,23 @@
             lng: geo.lng,
             speedKmh: 0,
             city: originNode.name,
-            status: 'Scheduled',
+            status: 'Dispatched',
             time: nowStr
           }
         ]
       };
 
       this.shipments.unshift(shipment);
+      this.recomputeRestock();
       return shipment;
     },
 
     setManualStatus(id, status, cityId) {
       const s = this.shipments.find((item) => item.id === id);
       if (!s) return null;
+      if (s.status === 'Delivered') {
+        throw new Error('Delivered orders cannot be updated again.');
+      }
 
       const now = Date.now();
       s.lastUpdate = DM.formatTime();
@@ -179,7 +303,6 @@
       }
 
       if (status === 'Delivered') {
-        const wasDelivered = s.status === 'Delivered';
         s.status = 'Delivered';
         s.progress = 1.0;
         s.eta = 'Arrived';
@@ -190,13 +313,11 @@
         s.lat = destGeo.lat;
         s.lng = destGeo.lng;
         s.currentCity = this.nodes[s.dest].name;
-        if (!wasDelivered) {
-          this.nodes[s.dest].stock = Math.min(
-            this.nodes[s.dest].capacity,
-            this.nodes[s.dest].stock + s.qty
-          );
-          this.unitsRebalanced += s.qty;
-        }
+        this.nodes[s.dest].stock = Math.min(
+          this.nodes[s.dest].capacity,
+          this.nodes[s.dest].stock + s.qty
+        );
+        this.unitsRebalanced += s.qty;
       } else if (status === 'Missing Anomaly') {
         s.status = 'Missing Anomaly';
         s.eta = 'UNKNOWN (GPS Lost)';
@@ -215,9 +336,17 @@
         s.speedKmh = 84;
         s.lastHeartbeat = now;
         s.heartbeatLost = false;
-      } else if (status === 'Scheduled') {
-        s.status = 'Scheduled';
-        s.speedKmh = 0;
+      } else if (status === 'Dispatched') {
+        s.status = 'Dispatched';
+        s.speedKmh = 45;
+        s.eta = '1h 30m';
+        s.lastHeartbeat = now;
+        s.heartbeatLost = false;
+      } else if (status === 'Out for Delivery') {
+        s.status = 'Out for Delivery';
+        s.progress = Math.max(s.progress, 0.85);
+        s.speedKmh = 52;
+        s.eta = '20m';
         s.lastHeartbeat = now;
         s.heartbeatLost = false;
       } else {
@@ -229,13 +358,17 @@
         s.heartbeatLost = false;
       }
 
-      pushBreadcrumb(s, `${s.status}${cityNode ? ` @ ${cityNode.name}` : ''}`, s.currentCity);
+      pushBreadcrumb(s, s.status, s.currentCity);
+      this.recomputeRestock();
       return s;
     },
 
     updateStatus(id, action) {
       const s = this.shipments.find((item) => item.id === id);
       if (!s) return null;
+      if (s.status === 'Delivered') {
+        throw new Error('Delivered orders cannot be updated again.');
+      }
 
       const now = Date.now();
       s.lastUpdate = DM.formatTime();
@@ -281,7 +414,6 @@
         }
         pushBreadcrumb(s, 'GPS Ping OK');
       } else if (action === 'deliver') {
-        const wasDelivered = s.status === 'Delivered';
         s.status = 'Delivered';
         s.progress = 1.0;
         s.eta = 'Arrived';
@@ -293,17 +425,47 @@
         s.lat = geo.lat;
         s.lng = geo.lng;
         s.currentCity = this.nodes[s.dest].name;
-        if (!wasDelivered) {
-          this.nodes[s.dest].stock = Math.min(
-            this.nodes[s.dest].capacity,
-            this.nodes[s.dest].stock + s.qty
-          );
-          this.unitsRebalanced += s.qty;
-        }
+        this.nodes[s.dest].stock = Math.min(
+          this.nodes[s.dest].capacity,
+          this.nodes[s.dest].stock + s.qty
+        );
+        this.unitsRebalanced += s.qty;
         pushBreadcrumb(s, 'Delivered', s.currentCity);
       }
 
+      this.recomputeRestock();
       return s;
+    },
+
+    upsertRestockItem({ branchId, productType, product, stockOnHand, deliveryDays, safetyDays }) {
+      const id = `${branchId}::${product}`;
+      const idx = this.restockItems.findIndex((r) => r.id === id);
+      const existing = idx >= 0 ? this.restockItems[idx] : null;
+      const base = {
+        id,
+        branchId,
+        productType: productType || (existing ? existing.productType : 'Electronics'),
+        product,
+        stockOnHand: Math.max(0, Number(stockOnHand || 0)),
+        deliveryDays: Math.max(1, Number(deliveryDays || 2)),
+        safetyDays: Math.max(0, Number(safetyDays || 2)),
+        avgDailyUsage: existing ? existing.avgDailyUsage : 0
+      };
+      if (idx >= 0) this.restockItems[idx] = base;
+      else this.restockItems.push(base);
+      this.recomputeRestock();
+      return this.restockItems.find((r) => r.id === id);
+    },
+
+    logRestockUsage(restockId, qtyUsed) {
+      const idx = this.restockItems.findIndex((r) => r.id === restockId);
+      if (idx < 0) return null;
+      const item = this.restockItems[idx];
+      const used = Math.max(1, Number(qtyUsed || 0));
+      item.stockOnHand = Math.max(0, Number(item.stockOnHand) - used);
+      item.avgDailyUsage = item.avgDailyUsage > 0 ? Number(((item.avgDailyUsage + used) / 2).toFixed(1)) : used;
+      this.recomputeRestock();
+      return this.restockItems[idx];
     },
 
     stepSimulation(now = Date.now()) {
@@ -338,14 +500,14 @@
         const step =
           s.status === 'Delayed' ? 0.008 : s.status === 'Rerouted' ? 0.022 : 0.015;
 
-        if (s.status === 'Scheduled') {
+        if (s.status === 'Scheduled' || s.status === 'Dispatched') {
           s.status = 'In Transit';
           s.speedKmh = 78;
           s.eta = '1h 30m';
           s.currentCity = `Departed ${this.nodes[s.origin].name}`;
           s.lastHeartbeat = now;
           s.lastUpdate = DM.formatTime(new Date(now));
-          pushBreadcrumb(s, 'Departed');
+          pushBreadcrumb(s, 'In Transit');
           events.push({
             type: 'transit',
             id: s.id,
@@ -363,8 +525,12 @@
           const originName = this.nodes[s.origin].name;
           const destName = this.nodes[s.dest].name;
           if (s.progress < 0.2) s.currentCity = `Near ${originName}`;
-          else if (s.progress > 0.8) s.currentCity = `Approaching ${destName}`;
-          else s.currentCity = `Corridor (${originName} → ${destName})`;
+          else if (s.progress > 0.85) {
+            s.currentCity = `Out for Delivery (${destName})`;
+            if (s.status === 'In Transit') s.status = 'Out for Delivery';
+          } else {
+            s.currentCity = `Corridor (${originName} → ${destName})`;
+          }
 
           const baseSpeed = s.status === 'Delayed' ? 36 : s.status === 'Rerouted' ? 84 : 78;
           const jitter = Math.round((Math.random() - 0.5) * 8);
@@ -401,6 +567,8 @@
         }
       });
 
+      this.lastRefreshed = DM.formatTime(new Date(now));
+      this.recomputeRestock();
       return events;
     }
   };

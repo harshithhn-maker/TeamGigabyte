@@ -114,16 +114,16 @@
         <div class="text-[11px] text-slate-400 mt-1">En route on schedule</div>
       </div>
 
-      <!-- Delayed -->
+      <!-- Delayed / Overdue -->
       <div class="kpi-card bg-slate-800 border border-slate-700 rounded-xl p-4">
         <div class="flex items-center justify-between">
-          <span class="text-xs font-medium text-amber-300">Delayed</span>
+          <span class="text-xs font-medium text-amber-300">Delayed / Overdue</span>
           <span class="w-7 h-7 rounded-lg bg-amber-500/15 flex items-center justify-center text-amber-400">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
           </span>
         </div>
         <div id="kpiDelayed" class="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-amber-400 mt-2">0</div>
-        <div class="text-[11px] text-slate-400 mt-1">Supplier / traffic lag</div>
+        <div class="text-[11px] text-slate-400 mt-1">Delayed or past target date</div>
       </div>
 
       <!-- Missing Anomalies -->
@@ -230,8 +230,11 @@
     <section class="bg-slate-800 border border-slate-700 rounded-xl overflow-hidden">
       <div class="px-4 py-3 border-b border-slate-700 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
         <div>
-          <h2 class="text-sm font-semibold text-white">Active Shipment Ledger</h2>
-          <p class="text-[11px] text-slate-400">Real-time status tracking with manual override controls for checkpoint walkthroughs.</p>
+          <div class="flex items-center gap-2 flex-wrap">
+            <h2 class="text-sm font-semibold text-white">Order Track · Active Shipment Ledger</h2>
+            <span id="lastRefreshedLabel" class="px-2 py-0.5 text-[10px] font-mono tabular-nums rounded bg-slate-900 border border-slate-700 text-slate-300">Auto-refresh 3s · —</span>
+          </div>
+          <p class="text-[11px] text-slate-400">Real-time tracking with route map, tracking history, and status overrides.</p>
         </div>
         <!-- Filter Pills -->
         <div id="filterBar" class="flex flex-wrap items-center gap-1.5">
@@ -243,13 +246,14 @@
         <table class="w-full text-left border-collapse">
           <thead>
             <tr class="bg-slate-900/80 border-b border-slate-700 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              <th class="py-3 px-4">ID</th>
-              <th class="py-3 px-4">Cargo</th>
-              <th class="py-3 px-4">Route (Origin → Dest)</th>
-              <th class="py-3 px-4">Now At / Carrier</th>
-              <th class="py-3 px-4">Progress / ETA</th>
+              <th class="py-3 px-4">Tracking ID</th>
+              <th class="py-3 px-4">Product Type</th>
+              <th class="py-3 px-4">Product</th>
+              <th class="py-3 px-4">Qty</th>
+              <th class="py-3 px-4">Origin → Dest</th>
+              <th class="py-3 px-4">Current City</th>
+              <th class="py-3 px-4">ETA / Progress</th>
               <th class="py-3 px-4">Status</th>
-              <th class="py-3 px-4">Last Update</th>
               <th class="py-3 px-4 text-right">Actions</th>
             </tr>
           </thead>
@@ -260,6 +264,80 @@
       </div>
       <div id="emptyTableState" class="hidden py-10 text-center text-sm text-slate-500">
         No shipments match the selected filter.
+      </div>
+    </section>
+
+    <!-- Row 4: Restock Planner (Auto-Discovered from Shipment Destinations) -->
+    <section class="bg-slate-800 border border-slate-700 rounded-xl p-4 space-y-4">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-semibold text-white">Restock &amp; Usage Planner</h2>
+          <p class="text-[11px] text-slate-400">Items are automatically picked up from shipment destinations. Track stock on hand, daily usage, run-out date, and order/expedite recommendations.</p>
+        </div>
+        <span class="text-[10px] font-mono px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300 self-start">SQLite · shipments.db</span>
+      </div>
+
+      <!-- Restock Table -->
+      <div class="overflow-x-auto border border-slate-700 rounded-lg">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="bg-slate-900/90 border-b border-slate-700 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              <th class="py-2.5 px-3">Destination</th>
+              <th class="py-2.5 px-3">Product</th>
+              <th class="py-2.5 px-3">Stock on Hand</th>
+              <th class="py-2.5 px-3">Avg Daily Usage</th>
+              <th class="py-2.5 px-3">Incoming Qty</th>
+              <th class="py-2.5 px-3">Lead / Safety</th>
+              <th class="py-2.5 px-3">Run-Out Date</th>
+              <th class="py-2.5 px-3">Recommendation</th>
+              <th class="py-2.5 px-3 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody id="restockTableBody" class="divide-y divide-slate-700/60 text-xs"></tbody>
+        </table>
+      </div>
+
+      <!-- Stock Entry & Usage Logging Forms -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <form id="restockEntryForm" class="bg-slate-900 border border-slate-700 rounded-lg p-3 space-y-2.5 text-xs">
+          <div class="font-semibold text-white">Stock Count Entry</div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <select id="restockBranch" class="bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-white">
+              <option value="mysuru">Mysuru</option>
+              <option value="mangaluru">Mangaluru</option>
+              <option value="hubballi">Hubballi</option>
+              <option value="kalaburagi">Kalaburagi</option>
+              <option value="central">Central WH (Bengaluru)</option>
+            </select>
+            <select id="restockProductType" class="bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-white"></select>
+            <select id="restockProduct" class="bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-white"></select>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-0.5">Stock Count</label>
+              <input id="restockStockInput" type="number" min="0" value="30" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 font-mono tabular-nums text-white" required />
+            </div>
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-0.5">Delivery Days</label>
+              <input id="restockDeliveryDays" type="number" min="1" max="30" value="2" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 font-mono tabular-nums text-white" required />
+            </div>
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-0.5">Safety Days</label>
+              <input id="restockSafetyDays" type="number" min="0" max="30" value="2" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 font-mono tabular-nums text-white" required />
+            </div>
+          </div>
+          <button type="submit" class="px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-white font-semibold transition">Save Stock Count</button>
+        </form>
+
+        <form id="usageLogForm" class="bg-slate-900 border border-slate-700 rounded-lg p-3 space-y-2.5 text-xs">
+          <div class="font-semibold text-white">Daily Usage Logging</div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <select id="usageItemSelect" class="sm:col-span-2 bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-white"></select>
+            <input id="usageQtyInput" type="number" min="1" value="10" placeholder="Qty used" class="bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 font-mono tabular-nums text-white" required />
+          </div>
+          <p class="text-[11px] text-slate-400">Deducts from stock on hand and updates average daily usage and run-out date.</p>
+          <button type="submit" class="px-3 py-1.5 rounded bg-purple-600 hover:bg-purple-500 text-white font-semibold transition">Log Usage</button>
+        </form>
       </div>
     </section>
 
@@ -320,9 +398,21 @@
       <form id="newShipmentForm" class="p-5 space-y-4 text-xs overflow-y-auto">
         <div class="grid grid-cols-2 gap-3">
           <div>
+            <label class="block text-slate-300 mb-1 font-medium">Product Type</label>
+            <select id="formProductType" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500"></select>
+          </div>
+          <div>
+            <label class="block text-slate-300 mb-1 font-medium">Product</label>
+            <select id="formProduct" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500"></select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
             <label class="block text-slate-300 mb-1 font-medium">Origin Branch</label>
             <select id="formOrigin" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500">
-              <option value="central">Central Warehouse (Bengaluru)</option>
+              <option value="">-- Select origin --</option>
+              <option value="central" selected>Central Warehouse (Bengaluru)</option>
               <option value="mysuru">Mysuru</option>
               <option value="mangaluru">Mangaluru</option>
               <option value="hubballi">Hubballi</option>
@@ -332,6 +422,7 @@
           <div>
             <label class="block text-slate-300 mb-1 font-medium">Destination Branch</label>
             <select id="formDest" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500">
+              <option value="">-- Select destination --</option>
               <option value="mysuru" selected>Mysuru</option>
               <option value="mangaluru">Mangaluru</option>
               <option value="hubballi">Hubballi</option>
@@ -350,25 +441,13 @@
           <div id="dispatchPreviewMap" class="dm-osm-container w-full h-36 rounded-lg overflow-hidden border border-slate-700 bg-slate-900"></div>
         </div>
 
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-3 gap-3">
           <div>
-            <label class="block text-slate-300 mb-1 font-medium">Paper Quantity (Reams)</label>
-            <input id="formQty" type="number" min="50" max="5000" step="50" value="400" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 font-mono tabular-nums text-white focus:outline-none focus:border-blue-500" required />
+            <label class="block text-slate-300 mb-1 font-medium">Quantity</label>
+            <input id="formQty" type="number" min="1" max="5000" step="1" value="25" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 font-mono tabular-nums text-white focus:outline-none focus:border-blue-500" required />
           </div>
           <div>
-            <label class="block text-slate-300 mb-1 font-medium">Paper Type</label>
-            <select id="formPaperType" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500">
-              <option value="A4 Standard">A4 Standard</option>
-              <option value="Letter Gloss">Letter Gloss</option>
-              <option value="Cardstock Pro">Cardstock Pro</option>
-              <option value="Recycled Eco">Recycled Eco</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-slate-300 mb-1 font-medium">Carrier / Supplier</label>
+            <label class="block text-slate-300 mb-1 font-medium">Carrier</label>
             <select id="formCarrier" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500">
               <option value="Dunder Fleet Express">Dunder Fleet Express</option>
               <option value="Malnad Freight Co.">Malnad Freight Co.</option>
@@ -386,7 +465,7 @@
 
         <div class="flex items-center justify-end gap-2 pt-2">
           <button type="button" id="cancelModalBtn" class="px-4 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 font-medium transition">Cancel</button>
-          <button type="submit" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold transition">Dispatch Shipment</button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold transition">Create Shipment</button>
         </div>
       </form>
     </div>
@@ -407,18 +486,17 @@
         <div>
           <label class="block text-slate-300 mb-1 font-medium">New Status</label>
           <select id="updateStatusSelect" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500">
-            <option value="Scheduled">Scheduled</option>
+            <option value="Dispatched">Dispatched</option>
             <option value="In Transit" selected>In Transit</option>
             <option value="Delayed">Delayed</option>
-            <option value="Missing Anomaly">Missing Anomaly</option>
-            <option value="Rerouted">Rerouted</option>
+            <option value="Out for Delivery">Out for Delivery</option>
             <option value="Delivered">Delivered</option>
           </select>
         </div>
         <div>
           <label class="block text-slate-300 mb-1 font-medium">Current City</label>
           <select id="updateCitySelect" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500">
-            <option value="">Keep current GPS location</option>
+            <option value="">Keep current location</option>
             <option value="central">Central Warehouse (Bengaluru)</option>
             <option value="mysuru">Mysuru</option>
             <option value="mangaluru">Mangaluru</option>
@@ -429,7 +507,7 @@
         <div id="updateFormError" class="hidden text-red-400 text-[11px] bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2"></div>
         <div class="flex items-center justify-end gap-2 pt-2">
           <button type="button" id="cancelUpdateModalBtn" class="px-4 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 font-medium transition">Cancel</button>
-          <button type="submit" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold transition">Update</button>
+          <button id="updateSubmitBtn" type="submit" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold transition">Update</button>
         </div>
       </form>
     </div>

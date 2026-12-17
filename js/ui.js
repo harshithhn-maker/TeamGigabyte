@@ -1,5 +1,5 @@
 // ============================================================
-// UI Renderers: KPIs, SDG Strip, Logs, Toasts, Table & Tracking Drawer
+// UI Renderers: KPIs, Order Track, Restock, Logs, Toasts & Drawer
 // ============================================================
 (function (global) {
   const DM = (global.DM = global.DM || {});
@@ -32,6 +32,29 @@
 
   DM.UI = {
     onShipmentAction: null,
+    onPrefillOrder: null,
+
+    populateProductDropdowns(typeSelectId, productSelectId, selectedType, selectedProduct) {
+      const typeEl = document.getElementById(typeSelectId);
+      const prodEl = document.getElementById(productSelectId);
+      if (!typeEl || !prodEl) return;
+
+      const catalog = DM.PRODUCT_CATALOG || {};
+      const types = Object.keys(catalog);
+      if (typeEl.options.length === 0) {
+        typeEl.innerHTML = types.map((t) => `<option value="${t}">${t}</option>`).join('');
+      }
+      if (selectedType && catalog[selectedType]) {
+        typeEl.value = selectedType;
+      }
+
+      const activeType = typeEl.value || types[0];
+      const products = catalog[activeType] || [];
+      prodEl.innerHTML = products.map((p) => `<option value="${p}">${p}</option>`).join('');
+      if (selectedProduct && products.includes(selectedProduct)) {
+        prodEl.value = selectedProduct;
+      }
+    },
 
     renderLogs() {
       const eventLogEl = document.getElementById('eventLog');
@@ -92,24 +115,33 @@
 
     updateKPIs() {
       const { shipments, unitsRebalanced, co2SavedKg } = DM.AppState;
+      const todayStr = new Date().toISOString().slice(0, 10);
       const active = shipments.filter((s) => s.status !== 'Delivered').length;
       const inTransit = shipments.filter(
-        (s) => s.status === 'In Transit' || s.status === 'Rerouted'
+        (s) =>
+          s.status === 'In Transit' ||
+          s.status === 'Out for Delivery' ||
+          s.status === 'Dispatched' ||
+          s.status === 'Rerouted'
       ).length;
-      const delayed = shipments.filter((s) => s.status === 'Delayed').length;
+      const delayedOrOverdue = shipments.filter(
+        (s) =>
+          s.status === 'Delayed' ||
+          (s.status !== 'Delivered' && s.expectedDelivery && s.expectedDelivery < todayStr)
+      ).length;
       const missing = shipments.filter((s) => s.status === 'Missing Anomaly').length;
       const delivered = shipments.filter((s) => s.status === 'Delivered').length;
 
       document.getElementById('kpiActive').textContent = active;
       document.getElementById('kpiInTransit').textContent = inTransit;
-      document.getElementById('kpiDelayed').textContent = delayed;
+      document.getElementById('kpiDelayed').textContent = delayedOrOverdue;
       document.getElementById('kpiMissing').textContent = missing;
       document.getElementById('kpiDelivered').textContent = delivered;
 
       const total = shipments.length || 1;
       const resilience = Math.max(
         40,
-        Math.round(((total - missing * 0.8 - delayed * 0.25) / total) * 100)
+        Math.round(((total - missing * 0.8 - delayedOrOverdue * 0.25) / total) * 100)
       );
       document.getElementById('sdg9Val').textContent = `${resilience}%`;
       document.getElementById('sdg12Val').textContent = unitsRebalanced.toLocaleString();
@@ -140,6 +172,11 @@
       const { nodes, shipments, filter } = DM.AppState;
       const tbody = document.getElementById('shipmentTableBody');
       const emptyState = document.getElementById('emptyTableState');
+      const refreshedEl = document.getElementById('lastRefreshedLabel');
+      if (refreshedEl) {
+        refreshedEl.textContent = `Auto-refresh 3s · ${DM.AppState.lastRefreshed || DM.formatTime()}`;
+      }
+
       const filtered =
         filter === 'All' ? shipments : shipments.filter((s) => s.status === filter);
 
@@ -166,16 +203,18 @@
           return `
             <tr class="hover:bg-slate-700/40 transition">
               <td class="py-3 px-4 font-mono tabular-nums font-bold text-white whitespace-nowrap">${s.id}</td>
-              <td class="py-3 px-4 text-slate-200 whitespace-nowrap">
-                <div>${s.cargo}</div>
+              <td class="py-3 px-4 text-slate-300 whitespace-nowrap">${s.productType || 'Electronics'}</td>
+              <td class="py-3 px-4 text-white font-medium whitespace-nowrap">
+                <div>${s.product || s.cargo}</div>
                 <div class="text-[10px] font-mono tabular-nums text-slate-400 mt-0.5">${hbBadge}</div>
               </td>
+              <td class="py-3 px-4 font-mono tabular-nums text-slate-200 whitespace-nowrap">${s.qty}</td>
               <td class="py-3 px-4 whitespace-nowrap">
                 <span class="text-slate-300">${nodes[s.origin].name}</span>
                 <span class="text-slate-500 mx-1">→</span>
                 <span class="text-white font-medium">${nodes[s.dest].name}</span>
               </td>
-              <td class="py-3 px-4 text-slate-300 whitespace-nowrap">
+              <td class="py-3 px-4 text-slate-200 whitespace-nowrap">
                 <div>${s.currentCity || nodes[s.origin].name}</div>
                 <div class="text-[10px] text-slate-400">${s.carrier}</div>
               </td>
@@ -195,7 +234,6 @@
                   ${s.status}
                 </span>
               </td>
-              <td class="py-3 px-4 font-mono tabular-nums text-[11px] text-slate-400 whitespace-nowrap">${s.lastUpdate}</td>
               <td class="py-3 px-4 text-right whitespace-nowrap">
                 <div class="inline-flex items-center gap-1">
                   <button data-track-id="${s.id}" title="Open Live Tracking" class="track-btn px-2 py-1 rounded bg-blue-500/15 hover:bg-blue-500/30 border border-blue-500/30 text-blue-300 text-[10px] font-semibold transition">Track</button>
@@ -211,7 +249,7 @@
                     <button data-action="reroute" data-id="${s.id}" title="Reroute Shipment" class="action-btn px-2 py-1 rounded bg-purple-500/15 hover:bg-purple-500/30 border border-purple-500/30 text-purple-300 text-[10px] font-semibold transition">Reroute</button>
                     <button data-action="deliver" data-id="${s.id}" title="Mark Delivered" class="action-btn px-2 py-1 rounded bg-green-500/15 hover:bg-green-500/30 border border-green-500/30 text-green-300 text-[10px] font-semibold transition">Deliver</button>
                   `
-                      : `<span class="text-[11px] text-green-400 font-medium ml-1">Verified ✓</span>`
+                      : `<span class="text-[11px] text-green-400 font-medium ml-1">Locked ✓</span>`
                   }
                 </div>
               </td>
@@ -235,20 +273,124 @@
       });
     },
 
+    renderRestock() {
+      const tbody = document.getElementById('restockTableBody');
+      const usageSel = document.getElementById('usageItemSelect');
+      if (!tbody) return;
+
+      const { restockItems, nodes } = DM.AppState;
+      const items = restockItems || [];
+
+      tbody.innerHTML = items.length
+        ? items
+            .map((r) => {
+              const branchName = nodes[r.branchId]?.name || r.branchId;
+              const isUrgent = Boolean(r.speedUpShipmentId);
+              const needsOrder = !isUrgent && r.suggestedOrderQty > 0;
+              const recClass = isUrgent
+                ? 'bg-red-500/15 text-red-300 border-red-500/40'
+                : needsOrder
+                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                  : 'bg-green-500/15 text-green-300 border-green-500/40';
+
+              const actionBtn = isUrgent
+                ? `<button data-expedite-id="${r.speedUpShipmentId}" class="expedite-btn px-2 py-1 rounded bg-purple-500/20 hover:bg-purple-500/35 border border-purple-500/40 text-purple-200 text-[10px] font-semibold transition">Speed Up</button>`
+                : needsOrder
+                  ? `<button data-order-branch="${r.branchId}" data-order-type="${r.productType}" data-order-product="${r.product}" data-order-qty="${r.suggestedOrderQty}" class="order-restock-btn px-2 py-1 rounded bg-blue-500/20 hover:bg-blue-500/35 border border-blue-500/40 text-blue-200 text-[10px] font-semibold transition">Order ${r.suggestedOrderQty}</button>`
+                  : `<span class="text-[10px] text-green-400">OK</span>`;
+
+              return `
+                <tr class="hover:bg-slate-700/30 transition">
+                  <td class="py-2.5 px-3 text-slate-200 whitespace-nowrap">${branchName}</td>
+                  <td class="py-2.5 px-3 text-white font-medium whitespace-nowrap">
+                    <div>${r.product}</div>
+                    <div class="text-[10px] text-slate-400">${r.productType}</div>
+                  </td>
+                  <td class="py-2.5 px-3 font-mono tabular-nums text-white font-semibold">${r.stockOnHand}</td>
+                  <td class="py-2.5 px-3 font-mono tabular-nums text-slate-300">${r.avgDailyUsage}/day</td>
+                  <td class="py-2.5 px-3 font-mono tabular-nums text-blue-400 font-semibold">${r.incomingQty}</td>
+                  <td class="py-2.5 px-3 font-mono tabular-nums text-slate-400">${r.deliveryDays}d / ${r.safetyDays}d</td>
+                  <td class="py-2.5 px-3 font-mono tabular-nums ${r.daysUntilRunout !== null && r.daysUntilRunout <= r.deliveryDays ? 'text-red-400 font-semibold' : 'text-slate-300'}">${r.runOutDate}</td>
+                  <td class="py-2.5 px-3 whitespace-nowrap">
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold border ${recClass}">${r.recommendation}</span>
+                  </td>
+                  <td class="py-2.5 px-3 text-right whitespace-nowrap">${actionBtn}</td>
+                </tr>
+              `;
+            })
+            .join('')
+        : '<tr><td colspan="9" class="py-6 text-center text-slate-400">No destination items yet.</td></tr>';
+
+      tbody.querySelectorAll('.expedite-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (typeof this.onShipmentAction === 'function') {
+            this.onShipmentAction(btn.dataset.expediteId, 'reroute');
+          }
+        });
+      });
+
+      tbody.querySelectorAll('.order-restock-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (typeof this.onPrefillOrder === 'function') {
+            this.onPrefillOrder({
+              dest: btn.dataset.orderBranch,
+              productType: btn.dataset.orderType,
+              product: btn.dataset.orderProduct,
+              qty: Number(btn.dataset.orderQty)
+            });
+          }
+        });
+      });
+
+      if (usageSel) {
+        const prev = usageSel.value;
+        usageSel.innerHTML = items
+          .map(
+            (r) =>
+              `<option value="${r.id}">${nodes[r.branchId]?.short || r.branchId} · ${r.product} (Stock: ${r.stockOnHand})</option>`
+          )
+          .join('');
+        if (prev && items.some((r) => r.id === prev)) {
+          usageSel.value = prev;
+        }
+      }
+    },
+
+    syncUpdateModalLockState() {
+      const sel = document.getElementById('updateShipmentSelect');
+      const errEl = document.getElementById('updateFormError');
+      const submitBtn = document.getElementById('updateSubmitBtn');
+      if (!sel || !errEl || !submitBtn) return;
+
+      const s = DM.AppState.shipments.find((item) => item.id === sel.value);
+      const isDelivered = s && s.status === 'Delivered';
+      submitBtn.disabled = Boolean(isDelivered);
+      if (isDelivered) {
+        errEl.textContent = 'Delivered orders cannot be updated again.';
+        errEl.classList.remove('hidden');
+      } else {
+        errEl.classList.add('hidden');
+      }
+    },
+
     populateUpdateModalOptions() {
       const sel = document.getElementById('updateShipmentSelect');
       if (!sel) return;
       const { shipments, nodes } = DM.AppState;
       const prev = sel.value;
       sel.innerHTML = shipments
-        .map(
-          (s) =>
-            `<option value="${s.id}">${s.id} | ${s.cargo} (${nodes[s.origin].short} → ${nodes[s.dest].short})</option>`
-        )
+        .map((s) => {
+          const lockTag = s.status === 'Delivered' ? ' · Delivered (Locked)' : '';
+          return `<option value="${s.id}">${s.id} | ${s.product || s.cargo} (${nodes[s.origin].short} → ${nodes[s.dest].short})${lockTag}</option>`;
+        })
         .join('');
       if (prev && shipments.some((s) => s.id === prev)) {
         sel.value = prev;
+      } else {
+        const firstActive = shipments.find((s) => s.status !== 'Delivered');
+        if (firstActive) sel.value = firstActive.id;
       }
+      this.syncUpdateModalLockState();
     },
 
     openTrackingDrawer(shipmentId) {
@@ -285,14 +427,14 @@
         drawerSelect.innerHTML = shipments
           .map(
             (item) =>
-              `<option value="${item.id}" ${item.id === s.id ? 'selected' : ''}>${item.id} | ${item.cargo} → ${nodes[item.dest].name}</option>`
+              `<option value="${item.id}" ${item.id === s.id ? 'selected' : ''}>${item.id} | ${item.product || item.cargo} → ${nodes[item.dest].name}</option>`
           )
           .join('');
       }
 
       document.getElementById('drawerShipmentId').textContent = s.id;
-      document.getElementById('drawerCargo').textContent = `${s.cargo} · ${s.carrier}`;
-      document.getElementById('drawerRoute').textContent = `${nodes[s.origin].name} → ${nodes[s.dest].name} · Now at: ${s.currentCity || nodes[s.origin].name}`;
+      document.getElementById('drawerCargo').textContent = `${s.qty} ${s.product || s.cargo} (${s.productType || 'Item'}) · ${s.carrier}`;
+      document.getElementById('drawerRoute').textContent = `${nodes[s.origin].name} → ${nodes[s.dest].name} · Current city: ${s.currentCity || nodes[s.origin].name}`;
       document.getElementById('drawerStatusBadge').innerHTML = `
         <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${st.bg} ${st.text} ${st.border}">
           <span class="w-1.5 h-1.5 rounded-full" style="background-color:${st.hex};"></span>
@@ -315,7 +457,7 @@
 
       const actionsEl = document.getElementById('drawerActions');
       actionsEl.innerHTML = isDone
-        ? `<div class="text-xs text-green-400 font-semibold">Shipment delivered and stock updated at ${nodes[s.dest].name}.</div>`
+        ? `<div class="text-xs text-green-400 font-semibold">Delivered orders are locked and cannot be updated again.</div>`
         : `
           <button data-drawer-action="ping" class="px-2.5 py-1.5 rounded-lg bg-blue-500/20 hover:bg-blue-500/30 border border-blue-500/40 text-blue-200 text-[11px] font-semibold transition">Ping GPS</button>
           <button data-drawer-action="delay" class="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/30 text-amber-300 text-[11px] font-semibold transition">Delay</button>
@@ -340,10 +482,10 @@
               <div class="relative pl-4 pb-3 border-l border-slate-700 last:pb-0">
                 <span class="absolute -left-[5px] top-1 w-2 h-2 rounded-full bg-blue-500"></span>
                 <div class="flex items-center justify-between text-[11px]">
-                  <span class="font-semibold text-white">${b.status} (${Math.round(b.progress * 100)}%)</span>
+                  <span class="font-semibold text-white">${b.status}${b.city ? ` · ${b.city}` : ''}</span>
                   <span class="font-mono tabular-nums text-slate-400">${b.time}</span>
                 </div>
-                <div class="text-[11px] font-mono tabular-nums text-slate-400 mt-0.5">${b.lat}, ${b.lng} · ${b.speedKmh ?? 0} km/h${b.city ? ` · ${b.city}` : ''}</div>
+                <div class="text-[11px] font-mono tabular-nums text-slate-400 mt-0.5">${Math.round(b.progress * 100)}% · ${b.lat}, ${b.lng} · ${b.speedKmh ?? 0} km/h</div>
               </div>
             `
             )
@@ -368,7 +510,7 @@
                 <div class="h-full ${barColor} transition-all duration-300" style="width:${pct}%"></div>
               </div>
               <div class="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-400 mt-1.5">
-                <span>${n.stock.toLocaleString()} rm</span>
+                <span>${n.stock.toLocaleString()} units</span>
                 <span class="font-sans">${isLow ? 'LOW STOCK' : 'OK'}</span>
               </div>
             </div>
@@ -382,6 +524,7 @@
       this.updateKPIs();
       DM.Map.render();
       this.renderTable();
+      this.renderRestock();
       this.renderInventory();
       this.renderLogs();
       this.populateUpdateModalOptions();

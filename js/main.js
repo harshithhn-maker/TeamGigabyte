@@ -1,5 +1,5 @@
 // ============================================================
-// Application Boot, Event Bindings & Real-Time Telemetry Wiring
+// Application Boot, Event Bindings & 3s Auto-Refresh Wiring
 // ============================================================
 (function (global) {
   const DM = (global.DM = global.DM || {});
@@ -63,6 +63,17 @@
     NetworkMap.setMode('svg');
   });
 
+  // Product cascading dropdowns (New Shipment + Restock Entry)
+  UI.populateProductDropdowns('formProductType', 'formProduct');
+  UI.populateProductDropdowns('restockProductType', 'restockProduct');
+
+  document.getElementById('formProductType').addEventListener('change', () => {
+    UI.populateProductDropdowns('formProductType', 'formProduct');
+  });
+  document.getElementById('restockProductType').addEventListener('change', () => {
+    UI.populateProductDropdowns('restockProductType', 'restockProduct');
+  });
+
   // New Shipment Modal Bindings + Live Route Preview Map
   const modal = document.getElementById('newShipmentModal');
   const formError = document.getElementById('formError');
@@ -70,12 +81,19 @@
   const formDest = document.getElementById('formDest');
   const formExpectedDate = document.getElementById('formExpectedDate');
 
-  if (formExpectedDate && !formExpectedDate.value) {
-    formExpectedDate.value = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  function syncExpectedDateBounds() {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    formExpectedDate.min = todayStr;
+    if (!formExpectedDate.value || formExpectedDate.value < todayStr) {
+      formExpectedDate.value = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    }
   }
+  syncExpectedDateBounds();
 
   const refreshDispatchPreview = () => {
-    NetworkMap.renderDispatchPreview(formOrigin.value, formDest.value);
+    if (formOrigin.value && formDest.value) {
+      NetworkMap.renderDispatchPreview(formOrigin.value, formDest.value);
+    }
   };
 
   const closeModal = () => {
@@ -84,6 +102,7 @@
   };
 
   document.getElementById('openModalBtn').addEventListener('click', () => {
+    syncExpectedDateBounds();
     modal.classList.remove('hidden');
     refreshDispatchPreview();
   });
@@ -95,14 +114,32 @@
   formOrigin.addEventListener('change', refreshDispatchPreview);
   formDest.addEventListener('change', refreshDispatchPreview);
 
+  UI.onPrefillOrder = ({ dest, productType, product, qty }) => {
+    syncExpectedDateBounds();
+    UI.populateProductDropdowns('formProductType', 'formProduct', productType, product);
+    formOrigin.value = dest === 'central' ? 'hubballi' : 'central';
+    formDest.value = dest;
+    document.getElementById('formQty').value = Math.max(1, qty || 25);
+    modal.classList.remove('hidden');
+    refreshDispatchPreview();
+  };
+
   document.getElementById('newShipmentForm').addEventListener('submit', async (e) => {
     e.preventDefault();
+    const productType = document.getElementById('formProductType').value;
+    const product = document.getElementById('formProduct').value;
     const origin = formOrigin.value;
     const dest = formDest.value;
-    const qty = parseInt(document.getElementById('formQty').value, 10) || 400;
-    const paperType = document.getElementById('formPaperType').value;
+    const qty = parseInt(document.getElementById('formQty').value, 10) || 1;
     const carrier = document.getElementById('formCarrier').value;
     const expectedDelivery = formExpectedDate.value;
+    const todayStr = new Date().toISOString().slice(0, 10);
+
+    if (!origin || !dest) {
+      formError.textContent = 'Please select both origin and destination branches.';
+      formError.classList.remove('hidden');
+      return;
+    }
 
     if (origin === dest) {
       formError.textContent = 'Origin and destination branches must be different.';
@@ -110,9 +147,15 @@
       return;
     }
 
+    if (!expectedDelivery || expectedDelivery < todayStr) {
+      formError.textContent = 'Expected delivery date must be today or later.';
+      formError.classList.remove('hidden');
+      return;
+    }
+
     const availableStock = AppState.nodes[origin]?.stock ?? 0;
     if (qty > availableStock) {
-      formError.textContent = `Insufficient stock at ${AppState.nodes[origin].name} (${availableStock.toLocaleString()} reams available).`;
+      formError.textContent = `Insufficient stock at ${AppState.nodes[origin].name} (${availableStock.toLocaleString()} available).`;
       formError.classList.remove('hidden');
       return;
     }
@@ -122,7 +165,8 @@
         origin,
         dest,
         qty,
-        paperType,
+        productType,
+        product,
         carrier,
         expectedDelivery
       });
@@ -133,7 +177,7 @@
     }
   });
 
-  // Update Status Modal Bindings (from Shipment, New status, Current city workflow)
+  // Update Status Modal Bindings
   const updateModal = document.getElementById('updateStatusModal');
   const updateError = document.getElementById('updateFormError');
   const closeUpdateModal = () => {
@@ -145,6 +189,9 @@
     UI.populateUpdateModalOptions();
     updateModal.classList.remove('hidden');
   });
+  document
+    .getElementById('updateShipmentSelect')
+    .addEventListener('change', () => UI.syncUpdateModalLockState());
   document.getElementById('closeUpdateModalBtn').addEventListener('click', closeUpdateModal);
   document.getElementById('cancelUpdateModalBtn').addEventListener('click', closeUpdateModal);
   updateModal.addEventListener('click', (e) => {
@@ -172,6 +219,34 @@
     }
   });
 
+  // Restock & Usage Forms
+  document.getElementById('restockEntryForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await Telemetry.upsertRestockItem({
+        branchId: document.getElementById('restockBranch').value,
+        productType: document.getElementById('restockProductType').value,
+        product: document.getElementById('restockProduct').value,
+        stockOnHand: parseInt(document.getElementById('restockStockInput').value, 10) || 0,
+        deliveryDays: parseInt(document.getElementById('restockDeliveryDays').value, 10) || 2,
+        safetyDays: parseInt(document.getElementById('restockSafetyDays').value, 10) || 2
+      });
+    } catch (err) {
+      UI.showToast('Restock Error', err.message, 'missing');
+    }
+  });
+
+  document.getElementById('usageLogForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const restockId = document.getElementById('usageItemSelect').value;
+      const qtyUsed = parseInt(document.getElementById('usageQtyInput').value, 10) || 1;
+      await Telemetry.logRestockUsage(restockId, qtyUsed);
+    } catch (err) {
+      UI.showToast('Usage Error', err.message, 'missing');
+    }
+  });
+
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       closeModal();
@@ -181,9 +256,26 @@
     }
   });
 
+  // Automatic 3-second UI refresh timer (keeps follower tabs & timestamps fresh every 3s)
+  setInterval(async () => {
+    if (Telemetry.mode === 'sse' && !Telemetry.isLeader) {
+      try {
+        const res = await fetch('/api/state', { cache: 'no-store' });
+        if (res.ok) {
+          const snapshot = await res.json();
+          AppState.applySnapshot(snapshot);
+        }
+      } catch {
+        // Ignore transient poll errors; SSE leader or fallback handles state
+      }
+    }
+    AppState.lastRefreshed = DM.formatTime();
+    UI.renderAll();
+  }, 3000);
+
   // Initial Boot
   if (AppState.logs.length === 0) {
-    AppState.addLog('Command Center initialized (Real-Time Telemetry Tracker).', 'info');
+    AppState.addLog('Command Center initialized (SQLite shipments.db + 3s Auto-Refresh).', 'info');
     AppState.addLog('ALERT: <strong>DM-103</strong> missing telemetry detected between Mangaluru & Hubballi.', 'missing');
     AppState.addLog('<strong>DM-102</strong> delayed en route to Kalaburagi (+45m supplier lag).', 'delay');
   }

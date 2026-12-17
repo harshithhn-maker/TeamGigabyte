@@ -323,6 +323,31 @@
       if (this.onToast) this.onToast('Demo Reset', 'Restored initial shipments and stock levels.', 'info');
       if (this.onUpdate) this.onUpdate();
       return { snapshot: DM.AppState.getSnapshot() };
+    },
+
+    async upsertRestockItem(payload) {
+      if (this.mode === 'sse') {
+        return this.postJson('/api/restock', payload);
+      }
+      const updated = DM.AppState.upsertRestockItem(payload);
+      DM.AppState.addLog(`Restock threshold saved for <strong>${payload.product}</strong>.`, 'info');
+      this.broadcastLocalSnapshot();
+      if (this.onToast) this.onToast('Stock Count Saved', `${payload.product} updated.`, 'info');
+      if (this.onUpdate) this.onUpdate();
+      return { item: updated };
+    },
+
+    async logRestockUsage(restockId, qtyUsed) {
+      if (this.mode === 'sse') {
+        return this.postJson('/api/restock/usage', { restockId, qtyUsed });
+      }
+      const updated = DM.AppState.logRestockUsage(restockId, qtyUsed);
+      if (!updated) throw new Error('Restock item not found.');
+      DM.AppState.addLog(`Logged usage of <strong>${qtyUsed}</strong> units for ${updated.product}.`, 'info');
+      this.broadcastLocalSnapshot();
+      if (this.onToast) this.onToast('Usage Logged', `${updated.product}: avg ${updated.avgDailyUsage}/day.`, 'info');
+      if (this.onUpdate) this.onUpdate();
+      return { item: updated };
     }
   };
 })(window);

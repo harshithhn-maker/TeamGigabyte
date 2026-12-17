@@ -3,6 +3,13 @@
 .env.*
 !.env.example
 
+# Local SQLite database & WAL files
+shipments.db
+shipments.db-*
+*.db
+*.db-*
+
 # Dependencies & logs
 node_modules/
 *.log
+

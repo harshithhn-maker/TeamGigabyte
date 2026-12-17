@@ -129,10 +129,27 @@
     ['mysuru', 'hubballi']
   ];
 
+  DM.PRODUCT_CATALOG = {
+    Electronics: ['Laptops', 'Smart TVs', 'Smartphones', 'LED Monitors'],
+    'Household Appliances': ['Refrigerators', 'Washing Machines', 'Microwave Ovens', 'Air Conditioners'],
+    Furniture: ['Beds', 'Sofas', 'Office Desks', 'Dining Tables'],
+    Kitchenware: ['Cookware Sets', 'Mixer Grinders', 'Dinnerware', 'Water Purifiers'],
+    Clothing: ['Winter Jackets', 'Denim Jeans', 'Cotton Shirts', 'Running Shoes']
+  };
+
+  DM.INITIAL_RESTOCK_DEFAULTS = {
+    'mysuru::Laptops': { stockOnHand: 18, deliveryDays: 2, safetyDays: 2, avgDailyUsage: 12 },
+    'kalaburagi::Refrigerators': { stockOnHand: 22, deliveryDays: 3, safetyDays: 2, avgDailyUsage: 8 },
+    'hubballi::Beds': { stockOnHand: 12, deliveryDays: 2, safetyDays: 2, avgDailyUsage: 7 },
+    'hubballi::Cookware Sets': { stockOnHand: 95, deliveryDays: 2, safetyDays: 2, avgDailyUsage: 10 },
+    'kalaburagi::Winter Jackets': { stockOnHand: 40, deliveryDays: 2, safetyDays: 2, avgDailyUsage: 15 }
+  };
+
   DM.STATUS_LIST = [
     'All',
-    'Scheduled',
+    'Dispatched',
     'In Transit',
+    'Out for Delivery',
     'Delayed',
     'Missing Anomaly',
     'Rerouted',
@@ -140,12 +157,14 @@
   ];
 
   DM.STATUS_STYLES = {
-    'Scheduled':       { bg: 'bg-slate-500/20',   text: 'text-slate-300',   border: 'border-slate-500/40',   hex: '#94a3b8' },
-    'In Transit':      { bg: 'bg-blue-500/20',    text: 'text-blue-400',    border: 'border-blue-500/40',    hex: '#3b82f6' },
-    'Delayed':         { bg: 'bg-amber-500/20',   text: 'text-amber-400',   border: 'border-amber-500/40',   hex: '#f59e0b' },
-    'Missing Anomaly': { bg: 'bg-red-500/20',     text: 'text-red-400',     border: 'border-red-500/50',     hex: '#ef4444' },
-    'Rerouted':        { bg: 'bg-purple-500/20',  text: 'text-purple-400',  border: 'border-purple-500/40',  hex: '#a855f7' },
-    'Delivered':       { bg: 'bg-green-500/20',   text: 'text-green-400',   border: 'border-green-500/40',   hex: '#22c55e' }
+    'Scheduled':        { bg: 'bg-slate-500/20',  text: 'text-slate-300',  border: 'border-slate-500/40',  hex: '#94a3b8' },
+    'Dispatched':       { bg: 'bg-blue-500/20',   text: 'text-blue-300',   border: 'border-blue-500/40',   hex: '#3b82f6' },
+    'In Transit':       { bg: 'bg-blue-500/20',   text: 'text-blue-400',   border: 'border-blue-500/40',   hex: '#3b82f6' },
+    'Out for Delivery': { bg: 'bg-blue-500/25',   text: 'text-blue-300',   border: 'border-blue-400/50',   hex: '#3b82f6' },
+    'Delayed':          { bg: 'bg-amber-500/20',  text: 'text-amber-400',  border: 'border-amber-500/40',  hex: '#f59e0b' },
+    'Missing Anomaly':  { bg: 'bg-red-500/20',    text: 'text-red-400',    border: 'border-red-500/50',    hex: '#ef4444' },
+    'Rerouted':         { bg: 'bg-purple-500/20', text: 'text-purple-400', border: 'border-purple-500/40', hex: '#a855f7' },
+    'Delivered':        { bg: 'bg-green-500/20',  text: 'text-green-400',  border: 'border-green-500/40',  hex: '#22c55e' }
   };
 
   function enrichInitialShipment(s) {
@@ -187,8 +206,10 @@
   DM.INITIAL_SHIPMENTS = [
     {
       id: 'DM-101',
-      cargo: '500 Reams A4 Standard',
-      qty: 500,
+      productType: 'Electronics',
+      product: 'Laptops',
+      cargo: '120 Laptops',
+      qty: 120,
       origin: 'central',
       dest: 'mysuru',
       carrier: 'Dunder Fleet Express',
@@ -199,8 +220,10 @@
     },
     {
       id: 'DM-102',
-      cargo: '750 Reams Letter Gloss',
-      qty: 750,
+      productType: 'Household Appliances',
+      product: 'Refrigerators',
+      cargo: '45 Refrigerators',
+      qty: 45,
       origin: 'central',
       dest: 'kalaburagi',
       carrier: 'Deccan Paper Haulers',
@@ -211,8 +234,10 @@
     },
     {
       id: 'DM-103',
-      cargo: '300 Reams Cardstock Pro',
-      qty: 300,
+      productType: 'Furniture',
+      product: 'Beds',
+      cargo: '30 Beds',
+      qty: 30,
       origin: 'mangaluru',
       dest: 'hubballi',
       carrier: 'Malnad Freight Co.',
@@ -223,20 +248,24 @@
     },
     {
       id: 'DM-104',
-      cargo: '600 Reams Recycled Eco',
-      qty: 600,
+      productType: 'Kitchenware',
+      product: 'Cookware Sets',
+      cargo: '200 Cookware Sets',
+      qty: 200,
       origin: 'central',
       dest: 'hubballi',
       carrier: 'Kaveri Logistics',
-      status: 'In Transit',
-      progress: 0.25,
-      eta: '1h 50m',
+      status: 'Out for Delivery',
+      progress: 0.85,
+      eta: '25m',
       lastUpdate: DM.formatTime()
     },
     {
       id: 'DM-105',
-      cargo: '450 Reams A4 Standard',
-      qty: 450,
+      productType: 'Clothing',
+      product: 'Winter Jackets',
+      cargo: '180 Winter Jackets',
+      qty: 180,
       origin: 'hubballi',
       dest: 'kalaburagi',
       carrier: 'Dunder Fleet Express',
@@ -247,8 +276,10 @@
     },
     {
       id: 'DM-106',
-      cargo: '400 Reams Letter Gloss',
-      qty: 400,
+      productType: 'Electronics',
+      product: 'Smart TVs',
+      cargo: '60 Smart TVs',
+      qty: 60,
       origin: 'mangaluru',
       dest: 'central',
       carrier: 'Malnad Freight Co.',
