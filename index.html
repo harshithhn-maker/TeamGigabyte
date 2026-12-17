@@ -6,6 +6,9 @@
   <title>Dunder Mifflin Supply Chain Command Center — CP1: Shipment Tracker</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Leaflet CSS & JS for CARTO Geo Map (falls back cleanly to SVG if offline) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body class="min-h-screen flex flex-col">
@@ -148,8 +151,12 @@
             </h2>
             <p class="text-[11px] text-slate-400">Click any branch node or moving shipment marker to inspect telemetry details.</p>
           </div>
-          <!-- Legend -->
+          <!-- Legend & Map Mode Toggle -->
           <div class="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
+            <div class="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5">
+              <button id="mapModeGeoBtn" type="button" class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-blue-600 text-white transition">CARTO Geo</button>
+              <button id="mapModeSvgBtn" type="button" class="px-2 py-0.5 rounded-md text-[10px] font-semibold text-slate-400 hover:text-white transition">Topology SVG</button>
+            </div>
             <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-blue-500"></span>In Transit</span>
             <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>Delayed</span>
             <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>Missing</span>
@@ -158,7 +165,11 @@
           </div>
         </div>
 
-        <div class="relative flex-1 bg-slate-950/70 min-h-[340px] flex items-center justify-center p-2">
+        <div class="relative flex-1 bg-slate-950/70 min-h-[360px] flex items-center justify-center p-2">
+          <!-- Real-World CARTO Tile Map -->
+          <div id="geoMap" class="dm-carto-container hidden absolute inset-0 w-full h-full z-10"></div>
+
+          <!-- Offline-Safe SVG Topology Map -->
           <svg id="networkSvg" viewBox="0 0 800 380" class="w-full h-auto max-h-[380px] select-none">
             <defs>
               <pattern id="gridPattern" width="32" height="32" patternUnits="userSpaceOnUse">
@@ -175,7 +186,7 @@
           </svg>
 
           <!-- Floating Inspector Card -->
-          <div id="mapInspector" class="hidden absolute bottom-3 left-3 max-w-xs w-full sm:w-72 bg-slate-900/95 backdrop-blur border border-slate-700 rounded-xl p-3 shadow-2xl">
+          <div id="mapInspector" class="hidden absolute bottom-3 left-3 z-[1000] max-w-xs w-full sm:w-72 bg-slate-900/95 backdrop-blur border border-slate-700 rounded-xl p-3 shadow-2xl">
             <div class="flex items-start justify-between gap-2">
               <div>
                 <div id="inspectorType" class="text-[10px] font-semibold uppercase tracking-wider text-blue-400">Details</div>
@@ -288,7 +299,7 @@
   </main>
 
   <!-- Create New Shipment Modal -->
-  <div id="newShipmentModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+  <div id="newShipmentModal" class="hidden fixed inset-0 z-[1200] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
     <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
       <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
         <h3 class="text-base font-bold text-white">Dispatch New Paper Shipment</h3>
@@ -355,7 +366,7 @@
   </div>
 
   <!-- Live Shipment Tracking Slide-Over Drawer -->
-  <aside id="trackingDrawer" class="hidden fixed inset-y-0 right-0 z-40 w-full max-w-md bg-slate-900/95 backdrop-blur border-l border-slate-700 shadow-2xl flex flex-col">
+  <aside id="trackingDrawer" class="hidden fixed inset-y-0 right-0 z-[1100] w-full max-w-md bg-slate-900/95 backdrop-blur border-l border-slate-700 shadow-2xl flex flex-col">
     <div class="px-5 py-4 border-b border-slate-800 flex items-start justify-between gap-3">
       <div>
         <div class="text-[10px] font-semibold uppercase tracking-wider text-sky-400">Live Shipment Telemetry</div>
@@ -416,7 +427,7 @@
   </aside>
 
   <!-- Toast Container -->
-  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-xs w-full pointer-events-none"></div>
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-[1300] flex flex-col gap-2 max-w-xs w-full pointer-events-none"></div>
 
   <!-- Modular Application Scripts -->
   <script src="js/config.js"></script>

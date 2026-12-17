@@ -41,6 +41,14 @@
     .getElementById('closeDrawerBtn')
     .addEventListener('click', () => UI.closeTrackingDrawer());
 
+  document.getElementById('mapModeGeoBtn').addEventListener('click', () => {
+    NetworkMap.setMode('geo');
+  });
+
+  document.getElementById('mapModeSvgBtn').addEventListener('click', () => {
+    NetworkMap.setMode('svg');
+  });
+
   // New Shipment Modal Bindings
   const modal = document.getElementById('newShipmentModal');
   const formError = document.getElementById('formError');

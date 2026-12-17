@@ -15,6 +15,16 @@
 
   DM.HEARTBEAT_TIMEOUT_MS = 12000;
 
+  DM.MAP_CONFIG = {
+    defaultMode: 'geo', // 'geo' (CARTO) | 'svg' (Topology)
+    cartoTileUrl:
+      'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=cb1_5rle_1_014309ef2b014111225a4563',
+    cartoAttribution:
+      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
+    initialCenter: [41.7, -73.8],
+    initialZoom: 7
+  };
+
   DM.NETWORK_NODES = {
     central: {
       id: 'central',

@@ -37,6 +37,13 @@ function requestJson(baseUrl, method, path, body) {
   });
 }
 
+test('MAP_CONFIG provides valid CARTO raster tile template and initial coordinates', () => {
+  const { MAP_CONFIG } = globalThis.DM;
+  assert.ok(MAP_CONFIG);
+  assert.match(MAP_CONFIG.cartoTileUrl, /^https:\/\/basemaps\.cartocdn\.com\/rastertiles\/voyager\/\{z\}\/\{x\}\/\{y\}\.png\?key=/);
+  assert.equal(MAP_CONFIG.initialCenter.length, 2);
+});
+
 test('computeGeoPosition interpolates coordinates and computeHeading returns compass bearing', () => {
   const DM = globalThis.DM;
   const start = DM.computeGeoPosition('central', 'scranton', 0);

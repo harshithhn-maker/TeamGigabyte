@@ -93,3 +93,28 @@ body {
   transition: transform 0.85s linear;
 }
 
+/* Smooth real-time GPS marker interpolation on CARTO Leaflet map */
+.leaflet-marker-icon.dm-leaflet-shipment {
+  transition: transform 0.85s linear;
+}
+
+.dm-leaflet-divicon {
+  background: transparent;
+  border: none;
+}
+
+.dm-carto-container .leaflet-tile-pane {
+  filter: brightness(0.92) contrast(1.04);
+}
+
+.dm-carto-container .leaflet-control-attribution {
+  background: rgba(15, 23, 42, 0.82) !important;
+  color: #94a3b8 !important;
+  font-size: 10px !important;
+}
+
+.dm-carto-container .leaflet-control-attribution a {
+  color: #60a5fa !important;
+}
+
+
