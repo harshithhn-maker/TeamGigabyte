@@ -172,6 +172,14 @@ function createTelemetryServer(options = {}) {
     }
 
     if (req.method === 'GET' && urlPath === '/api/stream') {
+      const maxSseClients = options.maxSseClients || 2;
+      while (sseClients.size >= maxSseClients) {
+        const oldest = sseClients.values().next().value;
+        sseClients.delete(oldest);
+        if (oldest && !oldest.writableEnded) {
+          oldest.end();
+        }
+      }
       if (req.socket && typeof req.socket.setNoDelay === 'function') {
         req.socket.setNoDelay(true);
       }
@@ -363,6 +371,7 @@ function createTelemetryServer(options = {}) {
     sseClients.clear();
   });
 
+  server.keepAliveTimeout = 2000;
   return server;
 }
 

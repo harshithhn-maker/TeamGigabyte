@@ -200,4 +200,21 @@ test('SSE telemetry server streams snapshots and handles shipment dispatch/actio
   assert.equal(pkgRes.status, 404);
   const serverRes = await requestJson(baseUrl, 'GET', '/server.js');
   assert.equal(serverRes.status, 404);
+
+  // 8. Verify maxSseClients cap evicts stale SSE sockets so HTTP/1.1 never starves
+  const streams = [];
+  for (let i = 0; i < 4; i += 1) {
+    await new Promise((resolve) => {
+      const req = http.get(`${baseUrl}/api/stream`, (res) => {
+        streams.push({ req, res });
+        res.once('data', () => resolve());
+      });
+      req.on('error', () => {});
+    });
+  }
+  await new Promise((r) => setTimeout(r, 40));
+  const healthRes = await requestJson(baseUrl, 'GET', '/api/health');
+  assert.equal(healthRes.status, 200);
+  assert.ok(healthRes.data.clients <= 2, `Expected at most 2 SSE clients, got ${healthRes.data.clients}`);
+  streams.forEach(({ req }) => req.destroy());
 });

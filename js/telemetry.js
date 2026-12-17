@@ -1,5 +1,5 @@
 // ============================================================
-// Real-Time Telemetry Transport (SSE Stream + Offline Fallback)
+// Real-Time Telemetry Transport (Single-Leader SSE + Offline Fallback)
 // ============================================================
 (function (global) {
   const DM = (global.DM = global.DM || {});
@@ -7,6 +7,7 @@
   DM.Telemetry = {
     eventSource: null,
     localTimer: null,
+    isLeader: false,
     channel: typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('dm_telemetry') : null,
     onUpdate: null,
     onToast: null,
@@ -27,23 +28,23 @@
 
       if (this.channel) {
         this.channel.onmessage = (ev) => {
-          if (this.mode === 'local' && ev.data && ev.data.snapshot) {
-            DM.AppState.applySnapshot(ev.data.snapshot);
+          const msg = ev.data || {};
+          if (msg.type === 'sse_payload' && !this.isLeader) {
+            this.setMode('sse');
+            this.stopLocalFallback();
+            this.applyIncomingPayload(msg.payload);
+          } else if (this.mode === 'local' && msg.snapshot) {
+            DM.AppState.applySnapshot(msg.snapshot);
             if (typeof this.onUpdate === 'function') this.onUpdate();
           }
         };
       }
 
       if (this.isHttpOrigin() && typeof EventSource !== 'undefined') {
-        const closeSse = () => {
-          if (this.eventSource) {
-            this.eventSource.close();
-            this.eventSource = null;
-          }
-        };
+        const closeSse = () => this.closeSse();
         global.addEventListener('beforeunload', closeSse);
         global.addEventListener('pagehide', closeSse);
-        this.startSse();
+        this.connectHttpWithLeaderElection();
       } else {
         this.startLocalFallback();
       }
@@ -57,22 +58,65 @@
       }
     },
 
-    startSse() {
-      this.stopLocalFallback();
+    applyIncomingPayload(payload) {
+      if (!payload) return;
+      if (payload.snapshot) {
+        DM.AppState.applySnapshot(payload.snapshot);
+      }
+      if (payload.toast && typeof this.onToast === 'function') {
+        this.onToast(payload.toast.title, payload.toast.message, payload.toast.type);
+      }
+      if (typeof this.onUpdate === 'function') {
+        this.onUpdate();
+      }
+    },
+
+    closeSse() {
       if (this.eventSource) {
         this.eventSource.close();
         this.eventSource = null;
       }
+    },
+
+    async connectHttpWithLeaderElection() {
+      // Load current state immediately via short-lived HTTP request
+      try {
+        const res = await fetch('/api/state', { cache: 'no-store' });
+        if (res.ok) {
+          const snapshot = await res.json();
+          this.setMode('sse');
+          this.applyIncomingPayload({ snapshot });
+        }
+      } catch {
+        this.startLocalFallback();
+        return;
+      }
+
+      // Only one tab holds an open /api/stream SSE socket so HTTP/1.1's 6-socket limit never saturates
+      if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+        navigator.locks.request('dm_sse_leader', () => {
+          this.isLeader = true;
+          this.startSse();
+          return new Promise(() => {
+            // Keep lock held until tab closes or is unloaded
+          });
+        });
+      } else {
+        this.isLeader = true;
+        this.startSse();
+      }
+    },
+
+    startSse() {
+      this.stopLocalFallback();
+      this.closeSse();
 
       const es = new EventSource('/api/stream');
       this.eventSource = es;
 
       const connectGuard = setTimeout(() => {
         if (this.mode !== 'sse') {
-          if (this.eventSource) {
-            this.eventSource.close();
-            this.eventSource = null;
-          }
+          this.closeSse();
           this.startLocalFallback();
         }
       }, 2500);
@@ -81,14 +125,9 @@
         clearTimeout(connectGuard);
         try {
           const payload = JSON.parse(rawEvent.data);
-          if (payload.snapshot) {
-            DM.AppState.applySnapshot(payload.snapshot);
-          }
-          if (payload.toast && typeof this.onToast === 'function') {
-            this.onToast(payload.toast.title, payload.toast.message, payload.toast.type);
-          }
-          if (typeof this.onUpdate === 'function') {
-            this.onUpdate();
+          this.applyIncomingPayload(payload);
+          if (this.channel && this.isLeader) {
+            this.channel.postMessage({ type: 'sse_payload', payload });
           }
         } catch {
           // Ignore malformed keepalive frames
@@ -104,11 +143,7 @@
 
       es.onerror = () => {
         clearTimeout(connectGuard);
-        // Always close broken EventSource and switch cleanly to local fallback
-        if (this.eventSource) {
-          this.eventSource.close();
-          this.eventSource = null;
-        }
+        this.closeSse();
         this.startLocalFallback();
       };
     },
@@ -153,7 +188,18 @@
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `Request failed (${res.status})`);
       }
-      return res.json();
+      const data = await res.json();
+      // Update immediately and share across follower tabs even if SSE tick is 1s away
+      if (data && data.snapshot) {
+        this.applyIncomingPayload({ snapshot: data.snapshot, toast: data.toast });
+        if (this.channel) {
+          this.channel.postMessage({
+            type: 'sse_payload',
+            payload: { snapshot: data.snapshot, toast: data.toast }
+          });
+        }
+      }
+      return data;
     },
 
     async dispatchShipment(payload) {
