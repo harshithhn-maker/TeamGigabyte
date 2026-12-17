@@ -110,7 +110,7 @@
     let tileIndex = 0;
 
     leafletMap = global.L.map(container, {
-      center: cfg.initialCenter || [41.7, -73.8],
+      center: cfg.initialCenter || [14.8, 76.1],
       zoom: cfg.initialZoom || 7,
       zoomControl: true
     });

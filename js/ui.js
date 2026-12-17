@@ -329,7 +329,7 @@
           return `
             <div class="bg-slate-900 border ${isLow ? 'border-amber-500/50' : 'border-slate-700'} rounded-lg p-3">
               <div class="flex items-center justify-between">
-                <span class="text-xs font-semibold text-white">${n.name === 'Central Warehouse' ? 'Central WH' : n.name}</span>
+                <span class="text-xs font-semibold text-white">${n.id === 'central' ? 'Bengaluru WH' : n.name}</span>
                 <span class="text-[10px] font-mono tabular-nums ${isLow ? 'text-amber-400 font-bold' : 'text-slate-400'}">${pct}%</span>
               </div>
               <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden mt-2">

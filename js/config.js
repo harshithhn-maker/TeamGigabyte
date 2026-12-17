@@ -23,67 +23,67 @@
     ],
     attribution:
       '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-    initialCenter: [41.7, -73.8],
+    initialCenter: [14.8, 76.1],
     initialZoom: 7
   };
 
   DM.NETWORK_NODES = {
     central: {
       id: 'central',
-      name: 'Central Warehouse',
-      short: 'HQ-WH',
-      x: 400,
-      y: 195,
-      lat: 40.6084,
-      lng: -75.4902,
+      name: 'Central Warehouse (Bengaluru)',
+      short: 'BLR-WH',
+      x: 545,
+      y: 265,
+      lat: 12.9716,
+      lng: 77.5946,
       stock: 4200,
       capacity: 5000,
       role: 'Distribution Hub'
     },
-    scranton: {
-      id: 'scranton',
-      name: 'Scranton',
-      short: 'SCR',
-      x: 180,
-      y: 115,
-      lat: 41.4090,
-      lng: -75.6624,
+    mysuru: {
+      id: 'mysuru',
+      name: 'Mysuru',
+      short: 'MYS',
+      x: 440,
+      y: 325,
+      lat: 12.2958,
+      lng: 76.6394,
       stock: 1150,
       capacity: 2000,
       role: 'Regional Branch'
     },
-    utica: {
-      id: 'utica',
-      name: 'Utica',
-      short: 'UTC',
-      x: 210,
-      y: 295,
-      lat: 43.1009,
-      lng: -75.2327,
+    mangaluru: {
+      id: 'mangaluru',
+      name: 'Mangaluru',
+      short: 'IXE',
+      x: 235,
+      y: 280,
+      lat: 12.9141,
+      lng: 74.8560,
       stock: 680,
       capacity: 1600,
       role: 'Regional Branch'
     },
-    stamford: {
-      id: 'stamford',
-      name: 'Stamford',
-      short: 'STM',
-      x: 635,
-      y: 285,
-      lat: 41.0534,
-      lng: -73.5387,
+    hubballi: {
+      id: 'hubballi',
+      name: 'Hubballi',
+      short: 'HBX',
+      x: 285,
+      y: 135,
+      lat: 15.3647,
+      lng: 75.1240,
       stock: 1420,
       capacity: 2000,
       role: 'Regional Branch'
     },
-    nashua: {
-      id: 'nashua',
-      name: 'Nashua',
-      short: 'NSH',
-      x: 615,
-      y: 95,
-      lat: 42.7654,
-      lng: -71.4676,
+    kalaburagi: {
+      id: 'kalaburagi',
+      name: 'Kalaburagi',
+      short: 'KLB',
+      x: 475,
+      y: 65,
+      lat: 17.3297,
+      lng: 76.8343,
       stock: 490,
       capacity: 1500,
       role: 'Regional Branch'
@@ -93,7 +93,7 @@
   DM.computeGeoPosition = function computeGeoPosition(originId, destId, progress) {
     const n1 = DM.NETWORK_NODES[originId];
     const n2 = DM.NETWORK_NODES[destId];
-    if (!n1 || !n2) return { lat: 41.409, lng: -75.6624 };
+    if (!n1 || !n2) return { lat: 12.9716, lng: 77.5946 };
     const t = Math.max(0, Math.min(1, progress));
     return {
       lat: Number((n1.lat + (n2.lat - n1.lat) * t).toFixed(4)),
@@ -119,14 +119,14 @@
   };
 
   DM.NETWORK_EDGES = [
-    ['central', 'scranton'],
-    ['central', 'utica'],
-    ['central', 'stamford'],
-    ['central', 'nashua'],
-    ['scranton', 'utica'],
-    ['scranton', 'nashua'],
-    ['nashua', 'stamford'],
-    ['utica', 'stamford']
+    ['central', 'mysuru'],
+    ['central', 'mangaluru'],
+    ['central', 'hubballi'],
+    ['central', 'kalaburagi'],
+    ['mysuru', 'mangaluru'],
+    ['mangaluru', 'hubballi'],
+    ['hubballi', 'kalaburagi'],
+    ['mysuru', 'hubballi']
   ];
 
   DM.STATUS_LIST = [
@@ -181,7 +181,7 @@
       cargo: '500 Reams A4 Standard',
       qty: 500,
       origin: 'central',
-      dest: 'scranton',
+      dest: 'mysuru',
       carrier: 'Dunder Fleet Express',
       status: 'In Transit',
       progress: 0.42,
@@ -193,8 +193,8 @@
       cargo: '750 Reams Letter Gloss',
       qty: 750,
       origin: 'central',
-      dest: 'nashua',
-      carrier: 'Northeast Paper Haulers',
+      dest: 'kalaburagi',
+      carrier: 'Deccan Paper Haulers',
       status: 'Delayed',
       progress: 0.65,
       eta: '2h 40m (+45m)',
@@ -204,9 +204,9 @@
       id: 'DM-103',
       cargo: '300 Reams Cardstock Pro',
       qty: 300,
-      origin: 'scranton',
-      dest: 'utica',
-      carrier: 'Keystone Freight Co.',
+      origin: 'mangaluru',
+      dest: 'hubballi',
+      carrier: 'Malnad Freight Co.',
       status: 'Missing Anomaly',
       progress: 0.51,
       eta: 'UNKNOWN (GPS Lost)',
@@ -217,8 +217,8 @@
       cargo: '600 Reams Recycled Eco',
       qty: 600,
       origin: 'central',
-      dest: 'stamford',
-      carrier: 'Penn-Star Logistics',
+      dest: 'hubballi',
+      carrier: 'Kaveri Logistics',
       status: 'In Transit',
       progress: 0.25,
       eta: '1h 50m',
@@ -228,8 +228,8 @@
       id: 'DM-105',
       cargo: '450 Reams A4 Standard',
       qty: 450,
-      origin: 'stamford',
-      dest: 'nashua',
+      origin: 'hubballi',
+      dest: 'kalaburagi',
       carrier: 'Dunder Fleet Express',
       status: 'Rerouted',
       progress: 0.72,
@@ -240,9 +240,9 @@
       id: 'DM-106',
       cargo: '400 Reams Letter Gloss',
       qty: 400,
-      origin: 'utica',
+      origin: 'mangaluru',
       dest: 'central',
-      carrier: 'Keystone Freight Co.',
+      carrier: 'Malnad Freight Co.',
       status: 'Delivered',
       progress: 1.0,
       eta: 'Arrived',
