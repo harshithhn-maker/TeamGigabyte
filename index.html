@@ -6,9 +6,9 @@
   <title>Dunder Mifflin Supply Chain Command Center — CP1: Shipment Tracker</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
-  <!-- Leaflet CSS & JS for CARTO Geo Map (falls back cleanly to SVG if offline) -->
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <!-- Leaflet CSS & JS for CARTO Geo Map (dual CDN + automatic SVG fallback if offline) -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" crossorigin="" onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';" />
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" crossorigin="" onerror="this.onerror=null;this.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';"></script>
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body class="min-h-screen flex flex-col">
@@ -310,21 +310,21 @@
           <div>
             <label class="block text-slate-400 mb-1 font-medium">Origin Branch</label>
             <select id="formOrigin" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500">
-              <option value="central">Central Warehouse</option>
-              <option value="scranton">Scranton</option>
-              <option value="stamford">Stamford</option>
-              <option value="nashua">Nashua</option>
-              <option value="utica">Utica</option>
+              <option value="central">Central Warehouse (Nagpur)</option>
+              <option value="delhi">Delhi NCR</option>
+              <option value="mumbai">Mumbai</option>
+              <option value="bengaluru">Bengaluru</option>
+              <option value="kolkata">Kolkata</option>
             </select>
           </div>
           <div>
             <label class="block text-slate-400 mb-1 font-medium">Destination Branch</label>
             <select id="formDest" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500">
-              <option value="scranton" selected>Scranton</option>
-              <option value="stamford">Stamford</option>
-              <option value="nashua">Nashua</option>
-              <option value="utica">Utica</option>
-              <option value="central">Central Warehouse</option>
+              <option value="delhi" selected>Delhi NCR</option>
+              <option value="mumbai">Mumbai</option>
+              <option value="bengaluru">Bengaluru</option>
+              <option value="kolkata">Kolkata</option>
+              <option value="central">Central Warehouse (Nagpur)</option>
             </select>
           </div>
         </div>
@@ -349,9 +349,9 @@
           <label class="block text-slate-400 mb-1 font-medium">Carrier / Supplier</label>
           <select id="formCarrier" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500">
             <option value="Dunder Fleet Express">Dunder Fleet Express</option>
-            <option value="Keystone Freight Co.">Keystone Freight Co.</option>
-            <option value="Northeast Paper Haulers">Northeast Paper Haulers</option>
-            <option value="Penn-Star Logistics">Penn-Star Logistics</option>
+            <option value="Western Freight Co.">Western Freight Co.</option>
+            <option value="Deccan Paper Haulers">Deccan Paper Haulers</option>
+            <option value="Bharat Logistics">Bharat Logistics</option>
           </select>
         </div>
 

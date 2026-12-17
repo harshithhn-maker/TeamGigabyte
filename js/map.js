@@ -100,18 +100,22 @@
   }
 
   function initGeoMap() {
-    if (geoInitialized || typeof global.L === 'undefined') return false;
+    if (geoInitialized) return true;
+    if (typeof global.L === 'undefined') return false;
     const container = document.getElementById('geoMap');
     if (!container) return false;
 
     const cfg = DM.MAP_CONFIG || {};
+    const tileCandidates = [cfg.cartoTileUrl, ...(cfg.fallbackTileUrls || [])].filter(Boolean);
+    let tileIndex = 0;
+
     leafletMap = global.L.map(container, {
-      center: cfg.initialCenter || [41.7, -73.8],
-      zoom: cfg.initialZoom || 7,
+      center: cfg.initialCenter || [21.5, 79.5],
+      zoom: cfg.initialZoom || 5,
       zoomControl: true
     });
 
-    const tileLayer = global.L.tileLayer(cfg.cartoTileUrl, {
+    const tileLayer = global.L.tileLayer(tileCandidates[0], {
       attribution: cfg.cartoAttribution || '',
       maxZoom: 19
     });
@@ -122,12 +126,14 @@
 
     tileLayer.on('tileerror', () => {
       tileErrors += 1;
-      if (loadedTiles === 0 && tileErrors >= 6 && DM.Map.mode === 'geo') {
-        DM.Map.setMode('svg');
+      if (loadedTiles === 0 && tileErrors >= 4 && tileIndex < tileCandidates.length - 1) {
+        tileIndex += 1;
+        tileErrors = 0;
+        tileLayer.setUrl(tileCandidates[tileIndex]);
         if (DM.UI && typeof DM.UI.showToast === 'function') {
           DM.UI.showToast(
-            'Offline Map Fallback',
-            'CARTO tiles unreachable; switched to Topology SVG.',
+            'Switching Tile Mirror',
+            'Primary tile URL failed; using fallback map tiles.',
             'info'
           );
         }
@@ -142,6 +148,12 @@
     const boundsCoords = Object.values(DM.AppState.nodes).map((n) => [n.lat, n.lng]);
     if (boundsCoords.length > 0) {
       leafletMap.fitBounds(boundsCoords, { padding: [42, 42] });
+    }
+
+    if (typeof global.requestAnimationFrame === 'function') {
+      global.requestAnimationFrame(() => {
+        if (leafletMap) leafletMap.invalidateSize();
+      });
     }
 
     geoInitialized = true;
