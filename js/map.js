@@ -30,7 +30,8 @@
     document.getElementById('inspectorType').textContent = `${n.role} · ${n.lat}, ${n.lng}`;
     document.getElementById('inspectorTitle').textContent = n.name;
     document.getElementById('inspectorBody').innerHTML = `
-      <div class="flex justify-between"><span>Current Stock:</span><span class="font-mono tabular-nums font-semibold text-white">${n.stock.toLocaleString()} / ${n.capacity.toLocaleString()} reams (${pct}%)</span></div>
+      <div class="flex justify-between"><span>Current Stock:</span><span class="font-mono tabular-nums font-semibold text-white">${n.stock.toLocaleString()} / ${n.capacity.toLocaleString()} units
+      (${pct}%)</span></div>
       <div class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden my-1">
         <div class="h-full ${pct < 35 ? 'bg-amber-500' : 'bg-blue-500'}" style="width:${pct}%"></div>
       </div>
@@ -83,7 +84,7 @@
           <div style="width:${isHub ? 6 : 4}px;height:${isHub ? 6 : 4}px;border-radius:999px;background:${ringColor};"></div>
         </div>
         <div style="margin-top:3px;padding:1px 6px;border-radius:5px;background:rgba(15,23,42,0.94);border:1px solid #334155;color:#e2e8f0;font-size:10px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.5);">
-          ${n.short} · ${n.stock} rm
+          ${n.short} · ${n.stock} units
         </div>
       </div>
     `;
