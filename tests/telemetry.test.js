@@ -54,6 +54,7 @@ test('MAP_CONFIG & PRODUCT_CATALOG cover Karnataka nodes, zoom lock, semantic co
     assert.ok(node.lng >= 74.0 && node.lng <= 78.6);
   }
   assert.deepEqual(Object.keys(PRODUCT_CATALOG), [
+    'Paper & Office Supplies',
     'Electronics',
     'Household Appliances',
     'Furniture',
@@ -146,7 +147,7 @@ test('legacy paper-version SQLite shipments.db is upgraded automatically with ze
   dbLayer.loadIntoAppState(globalThis.DM.AppState);
   const migrated = globalThis.DM.AppState.shipments.find((s) => s.id === 'DM-900');
   assert.ok(migrated);
-  assert.equal(migrated.productType, 'Office Supplies (Paper)');
+  assert.equal(migrated.productType, 'Paper & Office Supplies');
   assert.equal(migrated.product, 'A4 Standard');
   assert.equal(migrated.qty, 500);
   assert.ok(migrated.breadcrumbs.length >= 1);

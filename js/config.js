@@ -136,6 +136,7 @@
   ];
 
   DM.PRODUCT_CATALOG = {
+    'Paper & Office Supplies': ['A4 Standard Reams', 'Letter Gloss Reams', 'Cardstock Pro Reams', 'Recycled Eco Reams'],
     Electronics: ['Laptops', 'Smart TVs', 'Smartphones', 'LED Monitors'],
     'Household Appliances': ['Refrigerators', 'Washing Machines', 'Microwave Ovens', 'Air Conditioners'],
     Furniture: ['Beds', 'Sofas', 'Office Desks', 'Dining Tables'],
@@ -144,11 +145,11 @@
   };
 
   DM.INITIAL_RESTOCK_DEFAULTS = {
-    'mysuru::Laptops': { stockOnHand: 18, deliveryDays: 2, safetyDays: 2, avgDailyUsage: 12 },
-    'kalaburagi::Refrigerators': { stockOnHand: 22, deliveryDays: 3, safetyDays: 2, avgDailyUsage: 8 },
-    'hubballi::Beds': { stockOnHand: 12, deliveryDays: 2, safetyDays: 2, avgDailyUsage: 7 },
-    'hubballi::Cookware Sets': { stockOnHand: 95, deliveryDays: 2, safetyDays: 2, avgDailyUsage: 10 },
-    'kalaburagi::Winter Jackets': { stockOnHand: 40, deliveryDays: 2, safetyDays: 2, avgDailyUsage: 15 }
+    'mysuru::A4 Standard Reams': { stockOnHand: 90, deliveryDays: 2, safetyDays: 2, avgDailyUsage: 60 },
+    'kalaburagi::Letter Gloss Reams': { stockOnHand: 110, deliveryDays: 3, safetyDays: 2, avgDailyUsage: 45 },
+    'hubballi::Cardstock Pro Reams': { stockOnHand: 40, deliveryDays: 2, safetyDays: 2, avgDailyUsage: 25 },
+    'hubballi::Recycled Eco Reams': { stockOnHand: 320, deliveryDays: 2, safetyDays: 2, avgDailyUsage: 30 },
+    'kalaburagi::A4 Standard Reams': { stockOnHand: 140, deliveryDays: 2, safetyDays: 2, avgDailyUsage: 50 }
   };
 
   DM.STATUS_LIST = [
@@ -212,10 +213,10 @@
   DM.INITIAL_SHIPMENTS = [
     {
       id: 'DM-101',
-      productType: 'Electronics',
-      product: 'Laptops',
-      cargo: '120 Laptops',
-      qty: 120,
+      productType: 'Paper & Office Supplies',
+      product: 'A4 Standard Reams',
+      cargo: '500 A4 Standard Reams',
+      qty: 500,
       origin: 'central',
       dest: 'mysuru',
       carrier: 'Dunder Fleet Express',
@@ -226,10 +227,10 @@
     },
     {
       id: 'DM-102',
-      productType: 'Household Appliances',
-      product: 'Refrigerators',
-      cargo: '45 Refrigerators',
-      qty: 45,
+      productType: 'Paper & Office Supplies',
+      product: 'Letter Gloss Reams',
+      cargo: '350 Letter Gloss Reams',
+      qty: 350,
       origin: 'central',
       dest: 'kalaburagi',
       carrier: 'Deccan Paper Haulers',
@@ -240,10 +241,10 @@
     },
     {
       id: 'DM-103',
-      productType: 'Furniture',
-      product: 'Beds',
-      cargo: '30 Beds',
-      qty: 30,
+      productType: 'Paper & Office Supplies',
+      product: 'Cardstock Pro Reams',
+      cargo: '300 Cardstock Pro Reams',
+      qty: 300,
       origin: 'mangaluru',
       dest: 'hubballi',
       carrier: 'Malnad Freight Co.',
@@ -254,10 +255,10 @@
     },
     {
       id: 'DM-104',
-      productType: 'Kitchenware',
-      product: 'Cookware Sets',
-      cargo: '200 Cookware Sets',
-      qty: 200,
+      productType: 'Paper & Office Supplies',
+      product: 'Recycled Eco Reams',
+      cargo: '400 Recycled Eco Reams',
+      qty: 400,
       origin: 'central',
       dest: 'hubballi',
       carrier: 'Kaveri Logistics',
@@ -268,10 +269,10 @@
     },
     {
       id: 'DM-105',
-      productType: 'Clothing',
-      product: 'Winter Jackets',
-      cargo: '180 Winter Jackets',
-      qty: 180,
+      productType: 'Paper & Office Supplies',
+      product: 'A4 Standard Reams',
+      cargo: '250 A4 Standard Reams',
+      qty: 250,
       origin: 'hubballi',
       dest: 'kalaburagi',
       carrier: 'Dunder Fleet Express',
@@ -282,10 +283,10 @@
     },
     {
       id: 'DM-106',
-      productType: 'Electronics',
-      product: 'Smart TVs',
-      cargo: '60 Smart TVs',
-      qty: 60,
+      productType: 'Paper & Office Supplies',
+      product: 'Letter Gloss Reams',
+      cargo: '200 Letter Gloss Reams',
+      qty: 200,
       origin: 'mangaluru',
       dest: 'central',
       carrier: 'Malnad Freight Co.',

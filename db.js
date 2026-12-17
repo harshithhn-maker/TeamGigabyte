@@ -94,7 +94,7 @@ function initDatabase(dbPath, seedConfig) {
     // Auto-upgrade older paper-version shipments schema
     const cols = db.prepare('PRAGMA table_info(shipments)').all().map((c) => c.name);
     const additions = [
-      ['product_type', "TEXT NOT NULL DEFAULT 'Office Supplies (Paper)'"],
+      ['product_type', "TEXT NOT NULL DEFAULT 'Paper & Office Supplies'"],
       ['product', "TEXT NOT NULL DEFAULT 'A4 Standard'"],
       ['cargo', "TEXT NOT NULL DEFAULT ''"],
       ['qty', 'INTEGER NOT NULL DEFAULT 100'],
@@ -150,14 +150,14 @@ function initDatabase(dbPath, seedConfig) {
         : 'mysuru';
       const parsedQty = Number(r.qty || r.reams || 100);
       const cargoStr = r.cargo || `${parsedQty} ${r.product || 'A4 Standard'}`;
-      let pType = r.product_type || 'Office Supplies (Paper)';
+      let pType = r.product_type || 'Paper & Office Supplies';
       let prod = r.product;
       if (!prod || prod === 'A4 Standard') {
         const match = cargoStr.match(/Reams\s+(.+)$/i);
         prod = match ? match[1].trim() : cargoStr || 'A4 Standard';
       }
       if (!r.product_type) {
-        pType = 'Office Supplies (Paper)';
+        pType = 'Paper & Office Supplies';
       }
       const geo = seedConfig.computeGeoPosition(originId, destId, Number(r.progress ?? 0.25));
       const city =

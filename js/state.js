@@ -235,8 +235,8 @@
         throw new Error('Expected delivery date must be today or later.');
       }
 
-      const resolvedType = productType || 'Electronics';
-      const resolvedProduct = product || paperType || 'Laptops';
+      const resolvedType = productType || 'Paper & Office Supplies';
+      const resolvedProduct = product || paperType || 'A4 Standard Reams';
       const newId = `DM-${this.nextIdNum++}`;
       originNode.stock = originNode.stock - qty;
 
@@ -444,7 +444,7 @@
       const base = {
         id,
         branchId,
-        productType: productType || (existing ? existing.productType : 'Electronics'),
+        productType: productType || (existing ? existing.productType : 'Paper & Office Supplies'),
         product,
         stockOnHand: Math.max(0, Number(stockOnHand || 0)),
         deliveryDays: Math.max(1, Number(deliveryDays || 2)),
