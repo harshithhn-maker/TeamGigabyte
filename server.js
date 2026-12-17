@@ -78,18 +78,8 @@ function createTelemetryServer(options = {}) {
     });
   }
 
-  function persistShipmentMutation(shipment) {
-    if (!shipment) return;
-    const latest = shipment.breadcrumbs && shipment.breadcrumbs[0];
-    if (latest) {
-      dbLayer.appendTrackingHistory(shipment.id, latest);
-    }
-    dbLayer.saveAppState(AppState);
-    dbLayer.loadIntoAppState(AppState);
-  }
-
   function applyActionAndBroadcast(id, action) {
-    const s = AppState.updateStatus(id, action);
+    const s = dbLayer.applyActionTx(AppState, id, action);
     if (!s) return null;
 
     const { nodes } = AppState;
@@ -133,7 +123,6 @@ function createTelemetryServer(options = {}) {
       toast = { title: 'Delivery Confirmed', message: `${s.id} arrived at ${nodes[s.dest].name}.`, type: 'delivered' };
     }
 
-    persistShipmentMutation(s);
     const snapshot = AppState.getSnapshot();
     broadcastSse('snapshot', { snapshot, toast });
     return { shipment: s, snapshot, toast };
@@ -218,29 +207,41 @@ function createTelemetryServer(options = {}) {
     if (req.method === 'POST' && urlPath === '/api/shipments') {
       try {
         const body = await readJsonBody(req);
-        const { origin, dest, qty, productType, product, paperType, carrier, expectedDelivery } = body;
+        const {
+          origin,
+          dest,
+          qty,
+          productType,
+          product,
+          paperType,
+          skuId,
+          modeId,
+          carrier,
+          expectedDelivery,
+          sdgOverrideFlag
+        } = body;
         if (!origin || !dest || origin === dest || !AppState.nodes[origin] || !AppState.nodes[dest]) {
           return sendJson(res, 400, { error: 'Origin and destination branches must both be chosen and different.' });
         }
-        const parsedQty = Math.max(1, Math.min(5000, parseInt(qty, 10) || 1));
-        if (parsedQty > AppState.nodes[origin].stock) {
-          return sendJson(res, 400, {
-            error: `Insufficient stock at ${AppState.nodes[origin].name}: requested ${parsedQty}, available ${AppState.nodes[origin].stock}.`
-          });
+        const parsedQty = parseInt(qty, 10);
+        if (!Number.isFinite(parsedQty) || parsedQty <= 0 || parsedQty > 5000) {
+          return sendJson(res, 400, { error: 'Quantity must be between 1 and 5000 reams.' });
         }
-        const created = AppState.addShipment({
+        const created = dbLayer.createOrderTx(AppState, {
           origin,
           dest,
           qty: parsedQty,
           productType,
           product: product || paperType,
+          skuId,
+          modeId,
           carrier: carrier || 'Dunder Fleet Express',
-          expectedDelivery
+          expectedDelivery,
+          sdgOverrideFlag: Boolean(sdgOverrideFlag)
         });
-        persistShipmentMutation(created);
         AppState.addLog(
-          `Dispatched <strong>${created.id}</strong> (${parsedQty} ${created.product}) from ${AppState.nodes[origin].name} to ${AppState.nodes[dest].name}.`,
-          'info'
+          `Dispatched <strong>${created.id}</strong> (${parsedQty} ${created.product}) via ${created.modeLabel || 'Truck'} from ${AppState.nodes[origin].name} to ${AppState.nodes[dest].name}.${sdgOverrideFlag ? ' [Carbon Override]' : ''}`,
+          sdgOverrideFlag ? 'delay' : 'info'
         );
         const toast = {
           title: 'Shipment Dispatched',
@@ -252,6 +253,41 @@ function createTelemetryServer(options = {}) {
         return sendJson(res, 201, { shipment: created, snapshot });
       } catch (err) {
         return sendJson(res, 400, { error: err.message });
+      }
+    }
+
+    const poolMatch = urlPath.match(/^\/api\/shipments\/([^/]+)\/pool$/);
+    if (req.method === 'POST' && poolMatch) {
+      try {
+        const parentShipmentId = decodeURIComponent(poolMatch[1]);
+        const body = await readJsonBody(req);
+        const parsedQty = parseInt(body.qty, 10);
+        if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+          return sendJson(res, 400, { error: 'Valid positive quantity is required for pooling.' });
+        }
+        const result = dbLayer.poolOrderTx(AppState, parentShipmentId, {
+          qty: parsedQty,
+          productType: body.productType,
+          product: body.product || body.paperType,
+          skuId: body.skuId,
+          sdgOverrideFlag: Boolean(body.sdgOverrideFlag)
+        });
+        const s = result.shipment;
+        AppState.addLog(
+          `Pooled +${parsedQty} ${body.product || s.product} onto <strong>${s.id}</strong> (${result.co2Saved} kg CO₂ saved).`,
+          'reroute'
+        );
+        const toast = {
+          title: `Pooled with ${s.id}`,
+          message: `Consolidated +${parsedQty} reams and saved ${result.co2Saved} kg CO₂.`,
+          type: 'reroute'
+        };
+        const snapshot = AppState.getSnapshot();
+        broadcastSse('snapshot', { snapshot, toast });
+        return sendJson(res, 200, { shipment: s, co2Saved: result.co2Saved, snapshot, toast });
+      } catch (err) {
+        const code = /not found/i.test(err.message) ? 404 : 400;
+        return sendJson(res, code, { error: err.message });
       }
     }
 
@@ -270,11 +306,10 @@ function createTelemetryServer(options = {}) {
         if (body.cityId && !AppState.nodes[body.cityId]) {
           return sendJson(res, 400, { error: 'Invalid current city node.' });
         }
-        const updated = AppState.setManualStatus(shipmentId, body.status, body.cityId || null);
+        const updated = dbLayer.updateStatusTx(AppState, shipmentId, body.status, body.cityId || null);
         if (!updated) {
           return sendJson(res, 404, { error: `Shipment ${shipmentId} not found.` });
         }
-        persistShipmentMutation(updated);
         const cityLabel = body.cityId ? ` at ${AppState.nodes[body.cityId].name}` : '';
         AppState.addLog(`<strong>${updated.id}</strong> updated to <b>${updated.status}</b>${cityLabel}.`, 'info');
         const toast = { title: 'Status Updated', message: `${updated.id} → ${updated.status}${cityLabel}.`, type: 'info' };
@@ -308,21 +343,21 @@ function createTelemetryServer(options = {}) {
     if (req.method === 'POST' && urlPath === '/api/restock') {
       try {
         const body = await readJsonBody(req);
-        const { branchId, productType, product, stockOnHand, deliveryDays, safetyDays } = body;
-        if (!branchId || !AppState.nodes[branchId] || !product) {
+        const { branchId, productType, product, skuId, stockOnHand, deliveryDays, safetyDays } = body;
+        if (!branchId || !AppState.nodes[branchId] || (!product && !skuId)) {
           return sendJson(res, 400, { error: 'Valid destination branch and product are required.' });
         }
-        dbLayer.upsertRestockItem({
+        dbLayer.upsertRestockItem(AppState, {
           branchId,
-          productType: productType || 'Electronics',
-          product: String(product).trim(),
+          productType: productType || 'Paper & Office Supplies',
+          product: String(product || '').trim(),
+          skuId,
           stockOnHand: Math.max(0, parseInt(stockOnHand, 10) || 0),
           deliveryDays: Math.max(1, parseInt(deliveryDays, 10) || 2),
           safetyDays: Math.max(0, parseInt(safetyDays, 10) || 2)
         });
-        dbLayer.loadIntoAppState(AppState);
-        AppState.addLog(`Restock threshold saved for <strong>${product}</strong> at ${AppState.nodes[branchId].name}.`, 'info');
-        const toast = { title: 'Stock Count Saved', message: `${product} at ${AppState.nodes[branchId].name} updated.`, type: 'info' };
+        AppState.addLog(`Restock threshold saved for <strong>${product || skuId}</strong> at ${AppState.nodes[branchId].name}.`, 'info');
+        const toast = { title: 'Stock Count Saved', message: `${product || skuId} at ${AppState.nodes[branchId].name} updated.`, type: 'info' };
         const snapshot = AppState.getSnapshot();
         broadcastSse('snapshot', { snapshot, toast });
         return sendJson(res, 200, { snapshot, toast });
@@ -338,11 +373,10 @@ function createTelemetryServer(options = {}) {
         if (!body.restockId || !Number.isFinite(qtyUsed) || qtyUsed <= 0) {
           return sendJson(res, 400, { error: 'Restock item and positive usage quantity (> 0) are required.' });
         }
-        const logged = dbLayer.logRestockUsage(body.restockId, qtyUsed, body.loggedDate);
+        const logged = dbLayer.logRestockUsage(AppState, body.restockId, qtyUsed, body.loggedDate);
         if (!logged) {
           return sendJson(res, 404, { error: 'Restock item not found.' });
         }
-        dbLayer.loadIntoAppState(AppState);
         AppState.addLog(`Logged usage of <strong>${qtyUsed}</strong> units for ${body.restockId.replace('::', ' @ ')}.`, 'info');
         const toast = { title: 'Usage Logged', message: `Updated average daily usage (${logged.avgDaily}/day).`, type: 'info' };
         const snapshot = AppState.getSnapshot();
@@ -417,14 +451,7 @@ function createTelemetryServer(options = {}) {
     if (!AppState.isSimRunning) return;
     const events = AppState.stepSimulation(Date.now());
     events.forEach((ev) => AppState.addLog(ev.message, ev.type));
-    dbLayer.saveAppState(AppState);
-    for (const ev of events) {
-      const s = AppState.shipments.find((item) => item.id === ev.id);
-      if (s && s.breadcrumbs && s.breadcrumbs[0]) {
-        dbLayer.appendTrackingHistory(s.id, s.breadcrumbs[0]);
-      }
-    }
-    dbLayer.loadIntoAppState(AppState);
+    dbLayer.applySimulationEventsTx(AppState, events);
     const alertEvent = events.find((e) => e.type === 'missing');
     const toast = alertEvent
       ? { title: 'Watchdog Alert!', message: `${alertEvent.id} missed GPS heartbeat.`, type: 'missing' }

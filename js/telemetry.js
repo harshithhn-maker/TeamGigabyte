@@ -209,8 +209,8 @@
       const created = DM.AppState.addShipment(payload);
       const { nodes } = DM.AppState;
       DM.AppState.addLog(
-        `Dispatched <strong>${created.id}</strong> (${payload.qty} reams ${payload.paperType}) from ${nodes[payload.origin].name} to ${nodes[payload.dest].name}.`,
-        'info'
+        `Dispatched <strong>${created.id}</strong> (${payload.qty} ${created.product}) via ${created.modeLabel || 'Truck'} from ${nodes[payload.origin].name} to ${nodes[payload.dest].name}.`,
+        payload.sdgOverrideFlag ? 'delay' : 'info'
       );
       this.broadcastLocalSnapshot();
       if (typeof this.onToast === 'function') {
@@ -218,6 +218,23 @@
       }
       if (typeof this.onUpdate === 'function') this.onUpdate();
       return { shipment: created };
+    },
+
+    async poolOrder(parentShipmentId, payload) {
+      if (this.mode === 'sse') {
+        return this.postJson(`/api/shipments/${encodeURIComponent(parentShipmentId)}/pool`, payload);
+      }
+      const result = DM.AppState.poolOrder(parentShipmentId, payload);
+      DM.AppState.addLog(
+        `Pooled +${payload.qty} ${payload.product || result.shipment.product} onto <strong>${result.shipment.id}</strong> (${result.co2Saved} kg CO₂ saved).`,
+        'reroute'
+      );
+      this.broadcastLocalSnapshot();
+      if (typeof this.onToast === 'function') {
+        this.onToast(`Pooled with ${result.shipment.id}`, `Saved ${result.co2Saved} kg CO₂ via trip consolidation.`, 'reroute');
+      }
+      if (typeof this.onUpdate === 'function') this.onUpdate();
+      return result;
     },
 
     async setManualStatus(id, status, cityId) {

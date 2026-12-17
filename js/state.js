@@ -15,12 +15,26 @@
   function cloneShipments(list) {
     return list.map((s) => ({
       ...s,
+      items: Array.isArray(s.items) ? s.items.map((it) => ({ ...it })) : [],
       breadcrumbs: Array.isArray(s.breadcrumbs) ? s.breadcrumbs.map((b) => ({ ...b })) : []
     }));
   }
 
   function cloneRestock(list) {
     return (list || []).map((r) => ({ ...r }));
+  }
+
+  function cloneList(list) {
+    return (list || []).map((item) => ({ ...item }));
+  }
+
+  function cloneModes(modes) {
+    const source = modes || DM.TRANSPORT_MODES || {};
+    const copy = {};
+    Object.keys(source).forEach((k) => {
+      copy[k] = { ...source[k] };
+    });
+    return copy;
   }
 
   function buildInitialRestock(shipments) {
@@ -55,9 +69,20 @@
       (s) =>
         s.status !== 'Delivered' &&
         s.dest === item.branchId &&
-        s.product.toLowerCase() === item.product.toLowerCase()
+        (
+          (Array.isArray(s.items) && s.items.some((it) => (it.product || '').toLowerCase() === item.product.toLowerCase())) ||
+          (s.product || '').toLowerCase() === item.product.toLowerCase()
+        )
     );
-    const incomingQty = incomingShipments.reduce((sum, s) => sum + (s.qty || 0), 0);
+    const incomingQty = incomingShipments.reduce((sum, s) => {
+      if (Array.isArray(s.items) && s.items.length > 0) {
+        const matching = s.items
+          .filter((it) => (it.product || '').toLowerCase() === item.product.toLowerCase())
+          .reduce((acc, it) => acc + (it.qtyReams || 0), 0);
+        return sum + matching;
+      }
+      return sum + (s.qty || 0);
+    }, 0);
     const avgDaily = Number(item.avgDailyUsage || 0);
     const stockOnHand = Number(item.stockOnHand || 0);
     const deliveryDays = Math.max(1, Number(item.deliveryDays || 2));
@@ -121,8 +146,11 @@
   DM.AppState = {
     nodes: cloneNodes(DM.NETWORK_NODES),
     edges: DM.NETWORK_EDGES.map((edge) => [...edge]),
+    transportModes: cloneModes(DM.TRANSPORT_MODES),
     shipments: initialShipments,
     restockItems: buildInitialRestock(initialShipments).map((r) => enrichRestockItem(r, initialShipments)),
+    usageLogs: [],
+    auditEvents: [],
     filter: 'All',
     logs: [],
     nextIdNum: 107,
@@ -130,6 +158,7 @@
     unitsRebalanced: 1450,
     co2SavedKg: 312,
     selectedShipmentId: null,
+    selectedBranchId: null,
     transportMode: 'local', // 'sse' | 'local'
     lastRefreshed: DM.formatTime(),
 
@@ -137,19 +166,25 @@
       // Ensure every shipment destination+product exists in restockItems
       const existingIds = new Set(this.restockItems.map((r) => r.id));
       for (const s of this.shipments) {
-        const id = `${s.dest}::${s.product}`;
-        if (!existingIds.has(id)) {
-          existingIds.add(id);
-          this.restockItems.push({
-            id,
-            branchId: s.dest,
-            productType: s.productType,
-            product: s.product,
-            stockOnHand: 35,
-            deliveryDays: 2,
-            safetyDays: 2,
-            avgDailyUsage: 10
-          });
+        const list = Array.isArray(s.items) && s.items.length > 0
+          ? s.items.map((it) => ({ productType: it.productType || s.productType, product: it.product || s.product }))
+          : [{ productType: s.productType, product: s.product }];
+        for (const entry of list) {
+          const id = `${s.dest}::${entry.product}`;
+          if (!existingIds.has(id)) {
+            existingIds.add(id);
+            this.restockItems.push({
+              id,
+              branchId: s.dest,
+              skuId: DM.resolveSku ? DM.resolveSku(entry.product, entry.productType) : null,
+              productType: entry.productType,
+              product: entry.product,
+              stockOnHand: 35,
+              deliveryDays: 2,
+              safetyDays: 2,
+              avgDailyUsage: 10
+            });
+          }
         }
       }
       this.restockItems = this.restockItems.map((r) => enrichRestockItem(r, this.shipments));
@@ -158,8 +193,11 @@
     reset() {
       this.nodes = cloneNodes(DM.NETWORK_NODES);
       this.edges = DM.NETWORK_EDGES.map((edge) => [...edge]);
+      this.transportModes = cloneModes(DM.TRANSPORT_MODES);
       this.shipments = cloneShipments(DM.INITIAL_SHIPMENTS);
       this.restockItems = buildInitialRestock(this.shipments).map((r) => enrichRestockItem(r, this.shipments));
+      this.usageLogs = [];
+      this.auditEvents = [];
       this.filter = 'All';
       this.logs = [];
       this.nextIdNum = 107;
@@ -169,6 +207,22 @@
       this.selectedShipmentId = null;
       this.lastRefreshed = DM.formatTime();
       return this.getSnapshot();
+    },
+
+    addAuditEvent(eventType, message, { branchId = null, shipmentId = null, co2DeltaKg = 0 } = {}) {
+      const evt = {
+        eventId: Date.now() + Math.floor(Math.random() * 1000),
+        branchId,
+        shipmentId,
+        eventType,
+        message,
+        co2DeltaKg: Number(co2DeltaKg || 0),
+        createdAt: new Date().toISOString(),
+        time: DM.formatTime()
+      };
+      this.auditEvents.unshift(evt);
+      if (this.auditEvents.length > 60) this.auditEvents.length = 60;
+      return evt;
     },
 
     addLog(message, type = 'info') {
@@ -193,8 +247,11 @@
       return {
         nodes: cloneNodes(this.nodes),
         edges: this.edges.map((e) => [...e]),
+        transportModes: cloneModes(this.transportModes),
         shipments: cloneShipments(this.shipments),
         restockItems: cloneRestock(this.restockItems),
+        usageLogs: cloneList(this.usageLogs),
+        auditEvents: cloneList(this.auditEvents),
         logs: this.logs.map((l) => ({ ...l })),
         nextIdNum: this.nextIdNum,
         isSimRunning: this.isSimRunning,
@@ -209,8 +266,11 @@
       if (!snapshot) return;
       if (snapshot.nodes) this.nodes = cloneNodes(snapshot.nodes);
       if (snapshot.edges) this.edges = snapshot.edges.map((e) => [...e]);
+      if (snapshot.transportModes) this.transportModes = cloneModes(snapshot.transportModes);
       if (snapshot.shipments) this.shipments = cloneShipments(snapshot.shipments);
       if (Array.isArray(snapshot.restockItems)) this.restockItems = cloneRestock(snapshot.restockItems);
+      if (Array.isArray(snapshot.usageLogs)) this.usageLogs = cloneList(snapshot.usageLogs);
+      if (Array.isArray(snapshot.auditEvents)) this.auditEvents = cloneList(snapshot.auditEvents);
       if (Array.isArray(snapshot.logs)) this.logs = snapshot.logs.map((l) => ({ ...l }));
       if (typeof snapshot.nextIdNum === 'number') this.nextIdNum = snapshot.nextIdNum;
       if (typeof snapshot.isSimRunning === 'boolean') this.isSimRunning = snapshot.isSimRunning;
@@ -219,14 +279,25 @@
       this.lastRefreshed = snapshot.lastRefreshed || DM.formatTime();
     },
 
-    addShipment({ origin, dest, qty, productType, product, paperType, carrier, expectedDelivery }) {
+    addShipment({ origin, dest, qty, productType, product, paperType, skuId, modeId, carrier, expectedDelivery, sdgOverrideFlag }) {
       const originNode = this.nodes[origin];
       if (!originNode || !this.nodes[dest] || origin === dest) {
         throw new Error('Origin and destination branches must both be chosen and different.');
       }
-      if (qty > originNode.stock) {
+      const parsedQty = Number(qty);
+      if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+        throw new Error('Quantity must be a positive number.');
+      }
+      if (parsedQty > originNode.stock) {
         throw new Error(
-          `Insufficient stock at ${originNode.name}: requested ${qty}, available ${originNode.stock}.`
+          `Insufficient stock at ${originNode.name}: requested ${parsedQty}, available ${originNode.stock}.`
+        );
+      }
+      const resolvedModeId = modeId && this.transportModes[modeId] ? modeId : 'medium_truck';
+      const mode = this.transportModes[resolvedModeId];
+      if (mode && parsedQty > mode.capacityReams) {
+        throw new Error(
+          `Quantity ${parsedQty} exceeds ${mode.label} max capacity (${mode.capacityReams} reams).`
         );
       }
       const todayStr = new Date().toISOString().slice(0, 10);
@@ -237,23 +308,40 @@
 
       const resolvedType = productType || 'Paper & Office Supplies';
       const resolvedProduct = product || paperType || 'A4 Standard Reams';
+      const resolvedSkuId = skuId || (DM.resolveSku ? DM.resolveSku(resolvedProduct, resolvedType) : 'SKU-A4');
       const newId = `DM-${this.nextIdNum++}`;
-      originNode.stock = originNode.stock - qty;
+      originNode.stock = originNode.stock - parsedQty;
 
       const geo = DM.computeGeoPosition(origin, dest, 0.04);
       const nowStr = DM.formatTime();
       const shipment = {
         id: newId,
+        skuId: resolvedSkuId,
         productType: resolvedType,
         product: resolvedProduct,
-        cargo: `${qty} ${resolvedProduct}`,
-        qty,
+        cargo: `${parsedQty} ${resolvedProduct}`,
+        qty: parsedQty,
+        items: [
+          {
+            id: 1,
+            skuId: resolvedSkuId,
+            productType: resolvedType,
+            product: resolvedProduct,
+            qtyReams: parsedQty,
+            sdgOverrideFlag: Boolean(sdgOverrideFlag)
+          }
+        ],
         origin,
         dest,
-        carrier,
+        modeId: resolvedModeId,
+        modeLabel: mode ? mode.label : 'Medium Rigid Truck',
+        isPooled: false,
+        parentPoolId: null,
+        carrier: carrier || 'Dunder Fleet Express',
         status: 'Dispatched',
         progress: 0.04,
         eta: '1h 35m',
+        departureTime: new Date().toISOString(),
         expectedDelivery: targetDate,
         currentCity: originNode.name,
         lastUpdate: nowStr,
@@ -278,8 +366,81 @@
       };
 
       this.shipments.unshift(shipment);
+      this.addAuditEvent('order_created', `Dispatched ${newId} (${parsedQty} ${resolvedProduct}) via ${shipment.modeLabel}`, {
+        branchId: origin,
+        shipmentId: newId
+      });
+      if (sdgOverrideFlag) {
+        const distKm = DM.computeDistanceKm ? DM.computeDistanceKm(origin, dest) : 220;
+        const railCo2 = DM.computeCo2Kg ? DM.computeCo2Kg(parsedQty, distKm, 'rail') : 0;
+        const chosenCo2 = DM.computeCo2Kg ? DM.computeCo2Kg(parsedQty, distKm, resolvedModeId) : 0;
+        const penalty = Math.max(0, Number((chosenCo2 - railCo2).toFixed(2)));
+        this.addAuditEvent(
+          'override_carbon',
+          `Carbon alert overridden on ${newId} (${shipment.modeLabel}, +${penalty} kg CO2 vs greener option)`,
+          { branchId: origin, shipmentId: newId, co2DeltaKg: -penalty }
+        );
+      }
       this.recomputeRestock();
       return shipment;
+    },
+
+    poolOrder(parentShipmentId, { qty, productType, product, skuId, sdgOverrideFlag }) {
+      const parent = this.shipments.find((item) => item.id === parentShipmentId);
+      if (!parent) {
+        throw new Error(`Parent shipment ${parentShipmentId} not found.`);
+      }
+      if (parent.status === 'Delivered' || parent.status === 'Missing Anomaly') {
+        throw new Error(`Cannot pool with ${parentShipmentId} while status is ${parent.status}.`);
+      }
+      const parsedQty = Number(qty);
+      if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+        throw new Error('Quantity must be a positive number.');
+      }
+      const originNode = this.nodes[parent.origin];
+      if (!originNode || parsedQty > originNode.stock) {
+        throw new Error(
+          `Insufficient stock at ${originNode ? originNode.name : parent.origin}: requested ${parsedQty}, available ${originNode ? originNode.stock : 0}.`
+        );
+      }
+      const mode = this.transportModes[parent.modeId || 'medium_truck'] || { label: 'Medium Rigid Truck', capacityReams: 800 };
+      const freeReams = Math.max(0, Number(mode.capacityReams || 800) - Number(parent.qty || 0));
+      if (parsedQty > freeReams) {
+        throw new Error(`Exceeds spare capacity on ${parent.id} (${freeReams} reams free).`);
+      }
+
+      const resolvedType = productType || parent.productType;
+      const resolvedProduct = product || parent.product;
+      const resolvedSkuId = skuId || (DM.resolveSku ? DM.resolveSku(resolvedProduct, resolvedType) : parent.skuId);
+
+      originNode.stock -= parsedQty;
+      parent.items = Array.isArray(parent.items) ? parent.items : [];
+      parent.items.push({
+        id: parent.items.length + 1,
+        skuId: resolvedSkuId,
+        productType: resolvedType,
+        product: resolvedProduct,
+        qtyReams: parsedQty,
+        sdgOverrideFlag: Boolean(sdgOverrideFlag)
+      });
+      parent.qty += parsedQty;
+      parent.isPooled = true;
+      parent.cargo = `${parent.qty} reams (${parent.items.length} pooled orders)`;
+      parent.lastUpdate = DM.formatTime();
+
+      const distKm = DM.computeDistanceKm ? DM.computeDistanceKm(parent.origin, parent.dest) : 220;
+      const soloCo2 = DM.computeCo2Kg ? DM.computeCo2Kg(parsedQty, distKm, parent.modeId || 'medium_truck') : 0;
+      const co2Saved = Number((soloCo2 * 0.65).toFixed(2));
+      this.co2SavedKg = Number((this.co2SavedKg + co2Saved).toFixed(2));
+
+      pushBreadcrumb(parent, `Pooled +${parsedQty} (${resolvedProduct})`, parent.currentCity);
+      this.addAuditEvent(
+        'pool_join',
+        `Pooled +${parsedQty} ${resolvedProduct} onto ${parent.id} (${parent.items.length} orders consolidated, saved ${co2Saved} kg CO2)`,
+        { branchId: parent.origin, shipmentId: parent.id, co2DeltaKg: co2Saved }
+      );
+      this.recomputeRestock();
+      return { shipment: parent, co2Saved };
     },
 
     setManualStatus(id, status, cityId) {
@@ -437,15 +598,19 @@
       return s;
     },
 
-    upsertRestockItem({ branchId, productType, product, stockOnHand, deliveryDays, safetyDays }) {
-      const id = `${branchId}::${product}`;
+    upsertRestockItem({ branchId, productType, product, skuId, stockOnHand, deliveryDays, safetyDays }) {
+      const resolvedSkuId = skuId || (DM.resolveSku ? DM.resolveSku(product, productType) : 'SKU-A4');
+      const resolvedProduct = product || (DM.PRODUCTS_BY_SKU && DM.PRODUCTS_BY_SKU[resolvedSkuId] ? DM.PRODUCTS_BY_SKU[resolvedSkuId].name : 'A4 Standard Reams');
+      const resolvedType = productType || (DM.PRODUCTS_BY_SKU && DM.PRODUCTS_BY_SKU[resolvedSkuId] ? DM.PRODUCTS_BY_SKU[resolvedSkuId].productType : 'Paper & Office Supplies');
+      const id = `${branchId}::${resolvedProduct}`;
       const idx = this.restockItems.findIndex((r) => r.id === id);
       const existing = idx >= 0 ? this.restockItems[idx] : null;
       const base = {
         id,
         branchId,
-        productType: productType || (existing ? existing.productType : 'Paper & Office Supplies'),
-        product,
+        skuId: resolvedSkuId,
+        productType: resolvedType,
+        product: resolvedProduct,
         stockOnHand: Math.max(0, Number(stockOnHand || 0)),
         deliveryDays: Math.max(1, Number(deliveryDays || 2)),
         safetyDays: Math.max(0, Number(safetyDays || 2)),
@@ -453,6 +618,9 @@
       };
       if (idx >= 0) this.restockItems[idx] = base;
       else this.restockItems.push(base);
+      this.addAuditEvent('stock_count', `Updated stock count for ${resolvedProduct} at ${branchId} to ${base.stockOnHand} units`, {
+        branchId
+      });
       this.recomputeRestock();
       return this.restockItems.find((r) => r.id === id);
     },
@@ -466,6 +634,19 @@
         throw new Error('Usage quantity must be a positive number.');
       }
       item.avgDailyUsage = item.avgDailyUsage > 0 ? Number(((item.avgDailyUsage + used) / 2).toFixed(1)) : used;
+      this.usageLogs.unshift({
+        logId: Date.now(),
+        branchId: item.branchId,
+        skuId: item.skuId || (DM.resolveSku ? DM.resolveSku(item.product, item.productType) : 'SKU-A4'),
+        product: item.product,
+        qtyUsed: used,
+        loggedDate: new Date().toISOString().slice(0, 10),
+        loggedAt: DM.formatTime()
+      });
+      if (this.usageLogs.length > 60) this.usageLogs.length = 60;
+      this.addAuditEvent('usage_log', `Logged ${used} units usage for ${item.product} (avg ${item.avgDailyUsage}/day)`, {
+        branchId: item.branchId
+      });
       this.recomputeRestock();
       return this.restockItems[idx];
     },

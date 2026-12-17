@@ -135,6 +135,49 @@
     ['mysuru', 'hubballi']
   ];
 
+  DM.TRANSPORT_MODES = {
+    air: {
+      modeId: 'air',
+      label: 'Air Cargo',
+      capacityReams: 800,
+      speedKmh: 480,
+      costPerKm: 42.0,
+      co2FactorKgPerTkm: 0.80
+    },
+    van: {
+      modeId: 'van',
+      label: 'Light Van',
+      capacityReams: 200,
+      speedKmh: 65,
+      costPerKm: 12.5,
+      co2FactorKgPerTkm: 0.18
+    },
+    medium_truck: {
+      modeId: 'medium_truck',
+      label: 'Medium Rigid Truck',
+      capacityReams: 800,
+      speedKmh: 58,
+      costPerKm: 18.0,
+      co2FactorKgPerTkm: 0.11
+    },
+    heavy_truck: {
+      modeId: 'heavy_truck',
+      label: 'Heavy Freight Truck',
+      capacityReams: 2500,
+      speedKmh: 52,
+      costPerKm: 26.0,
+      co2FactorKgPerTkm: 0.079
+    },
+    rail: {
+      modeId: 'rail',
+      label: 'Rail Freight',
+      capacityReams: 5000,
+      speedKmh: 72,
+      costPerKm: 14.0,
+      co2FactorKgPerTkm: 0.026
+    }
+  };
+
   DM.PRODUCT_CATALOG = {
     'Paper & Office Supplies': ['A4 Standard Reams', 'Letter Gloss Reams', 'Cardstock Pro Reams', 'Recycled Eco Reams'],
     Electronics: ['Laptops', 'Smart TVs', 'Smartphones', 'LED Monitors'],
@@ -142,6 +185,204 @@
     Furniture: ['Beds', 'Sofas', 'Office Desks', 'Dining Tables'],
     Kitchenware: ['Cookware Sets', 'Mixer Grinders', 'Dinnerware', 'Water Purifiers'],
     Clothing: ['Winter Jackets', 'Denim Jeans', 'Cotton Shirts', 'Running Shoes']
+  };
+
+  DM.PRODUCTS_BY_SKU = {};
+  DM.SKU_BY_PRODUCT_NAME = {};
+  Object.entries(DM.PRODUCT_CATALOG).forEach(([pType, names], catIdx) => {
+    names.forEach((name, itemIdx) => {
+      const skuId = `SKU-${catIdx + 1}${String(itemIdx + 1).padStart(2, '0')}`;
+      DM.PRODUCTS_BY_SKU[skuId] = {
+        skuId,
+        productType: pType,
+        name,
+        weightKgPerReam: 2.5
+      };
+      DM.SKU_BY_PRODUCT_NAME[name.toLowerCase()] = skuId;
+    });
+  });
+
+  DM.resolveSku = function resolveSku(productName, productType) {
+    if (!productName) return 'SKU-101';
+    if (DM.PRODUCTS_BY_SKU[productName]) return productName;
+    const key = String(productName).trim().toLowerCase();
+    if (DM.SKU_BY_PRODUCT_NAME[key]) return DM.SKU_BY_PRODUCT_NAME[key];
+    if (key.includes('a4')) return 'SKU-101';
+    if (key.includes('gloss')) return 'SKU-102';
+    if (key.includes('cardstock')) return 'SKU-103';
+    if (key.includes('recycled') || key.includes('eco')) return 'SKU-104';
+    const slug = String(productName)
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 12);
+    const dynamicId = `SKU-${slug || 'CUSTOM'}`;
+    if (!DM.PRODUCTS_BY_SKU[dynamicId]) {
+      DM.PRODUCTS_BY_SKU[dynamicId] = {
+        skuId: dynamicId,
+        productType: productType || 'Paper & Office Supplies',
+        name: productName,
+        weightKgPerReam: 2.5
+      };
+      DM.SKU_BY_PRODUCT_NAME[key] = dynamicId;
+    }
+    return dynamicId;
+  };
+
+  DM.computeDistanceKm = function computeDistanceKm(originId, destId) {
+    const n1 = DM.NETWORK_NODES[originId];
+    const n2 = DM.NETWORK_NODES[destId];
+    if (!n1 || !n2 || originId === destId) return 0;
+    const R = 6371;
+    const dLat = ((n2.lat - n1.lat) * Math.PI) / 180;
+    const dLng = ((n2.lng - n1.lng) * Math.PI) / 180;
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos((n1.lat * Math.PI) / 180) *
+        Math.cos((n2.lat * Math.PI) / 180) *
+        Math.sin(dLng / 2) *
+        Math.sin(dLng / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return Math.max(1, Math.round(R * c));
+  };
+
+  DM.computeCo2Kg = function computeCo2Kg(qtyReams, distanceKm, modeId, weightKgPerReam = 2.5) {
+    const mode = DM.TRANSPORT_MODES[modeId] || DM.TRANSPORT_MODES.medium_truck;
+    const tonnes = (Number(qtyReams || 0) * Number(weightKgPerReam || 2.5)) / 1000;
+    return Number((tonnes * Number(distanceKm || 0) * mode.co2FactorKgPerTkm).toFixed(2));
+  };
+
+  DM.findPoolCandidates = function findPoolCandidates(originId, destId, qty, shipments) {
+    if (!originId || !destId || originId === destId) return [];
+    const reqQty = Number(qty || 0);
+    return (shipments || [])
+      .filter((s) => s.status !== 'Delivered' && s.origin === originId && s.dest === destId && (s.progress || 0) < 0.65)
+      .map((s) => {
+        const mode = DM.TRANSPORT_MODES[s.modeId] || DM.TRANSPORT_MODES.medium_truck;
+        const usedQty = Number(s.qty || 0);
+        const freeReams = Math.max(0, mode.capacityReams - usedQty);
+        return { shipment: s, mode, freeReams };
+      })
+      .filter((c) => c.freeReams >= reqQty)
+      .sort((a, b) => b.freeReams - a.freeReams);
+  };
+
+  DM.computePreOrderPreview = function computePreOrderPreview({
+    originId,
+    destId,
+    skuId,
+    productName,
+    qty,
+    modeId,
+    inventoryItems,
+    shipments
+  }) {
+    const reqQty = Math.max(0, Number(qty || 0));
+    const resolvedSku = DM.resolveSku(skuId || productName);
+    const prod = DM.PRODUCTS_BY_SKU[resolvedSku] || { name: productName || 'A4 Standard Reams', weightKgPerReam: 2.5 };
+    const mode = DM.TRANSPORT_MODES[modeId] || DM.TRANSPORT_MODES.medium_truck;
+    const distanceKm = DM.computeDistanceKm(originId, destId);
+    const co2Kg = DM.computeCo2Kg(reqQty, distanceKm, mode.modeId, prod.weightKgPerReam);
+
+    const inv = (inventoryItems || []).find(
+      (r) =>
+        r.branchId === destId &&
+        (r.skuId === resolvedSku || String(r.product || '').toLowerCase() === prod.name.toLowerCase())
+    );
+    const stockOnHand = inv ? Number(inv.stockOnHand || 0) : 0;
+    const avgDailyUsage = inv ? Number(inv.avgDailyUsage || 0) : 0;
+    const leadDays = inv ? Number(inv.leadDays ?? inv.deliveryDays ?? 2) : 2;
+    const safetyDays = inv ? Number(inv.safetyDays ?? 2) : 2;
+    const incomingQty = (shipments || [])
+      .filter(
+        (s) =>
+          s.status !== 'Delivered' &&
+          s.dest === destId &&
+          (s.skuId === resolvedSku ||
+            String(s.product || '').toLowerCase() === prod.name.toLowerCase() ||
+            (Array.isArray(s.items) && s.items.some((it) => it.skuId === resolvedSku)))
+      )
+      .reduce((sum, s) => {
+        if (Array.isArray(s.items) && s.items.length > 0) {
+          const matching = s.items.filter((it) => it.skuId === resolvedSku);
+          return sum + matching.reduce((mSum, it) => mSum + Number(it.qtyReams || 0), 0);
+        }
+        return sum + Number(s.qty || 0);
+      }, 0);
+
+    const recommendedQty = Math.max(
+      0,
+      Math.ceil(avgDailyUsage * (leadDays + safetyDays) - (stockOnHand + incomingQty))
+    );
+    const excessQty = Math.max(0, reqQty - recommendedQty);
+
+    const poolCandidates = DM.findPoolCandidates(originId, destId, reqQty, shipments);
+    const bestPool = poolCandidates[0] || null;
+
+    // Next greener mode that fits reqQty
+    const greenerModes = Object.values(DM.TRANSPORT_MODES)
+      .filter((m) => m.capacityReams >= reqQty && m.co2FactorKgPerTkm < mode.co2FactorKgPerTkm)
+      .sort((a, b) => b.co2FactorKgPerTkm - a.co2FactorKgPerTkm);
+    const nextGreenerMode = greenerModes[0] || null;
+    const greenerRailOrBest = greenerModes[greenerModes.length - 1] || null;
+
+    let carbonAlert = null;
+    if (reqQty > 0 && distanceKm > 0) {
+      if (bestPool) {
+        // Pooling splits trip emissions across existing run (~45% incremental emission saved)
+        const pooledCo2 = Number((co2Kg * 0.55).toFixed(2));
+        const savedKg = Number((co2Kg - pooledCo2).toFixed(2));
+        if (savedKg >= 0.5) {
+          carbonAlert = {
+            kind: 'pool',
+            penaltyKg: savedKg,
+            savedKg,
+            targetLabel: `Pool with ${bestPool.shipment.id} (${bestPool.freeReams} reams free)`,
+            poolShipmentId: bestPool.shipment.id,
+            greenerModeId: bestPool.mode.modeId
+          };
+        }
+      }
+      if (!carbonAlert && nextGreenerMode) {
+        const greenerCo2 = DM.computeCo2Kg(reqQty, distanceKm, nextGreenerMode.modeId, prod.weightKgPerReam);
+        const penaltyKg = Number((co2Kg - greenerCo2).toFixed(2));
+        if (penaltyKg >= 0.5) {
+          const maxSavedCo2 = greenerRailOrBest
+            ? Number((co2Kg - DM.computeCo2Kg(reqQty, distanceKm, greenerRailOrBest.modeId, prod.weightKgPerReam)).toFixed(2))
+            : penaltyKg;
+          carbonAlert = {
+            kind: 'mode',
+            penaltyKg,
+            savedKg: penaltyKg,
+            bestSavedKg: maxSavedCo2,
+            targetLabel: nextGreenerMode.label,
+            greenerModeId: nextGreenerMode.modeId
+          };
+        }
+      }
+    }
+
+    const projectedCoverageDays =
+      avgDailyUsage > 0 ? Number(((stockOnHand + incomingQty + reqQty) / avgDailyUsage).toFixed(1)) : null;
+
+    return {
+      skuId: resolvedSku,
+      productName: prod.name,
+      distanceKm,
+      mode,
+      co2Kg,
+      stockOnHand,
+      avgDailyUsage,
+      leadDays,
+      safetyDays,
+      incomingQty,
+      recommendedQty,
+      excessQty,
+      projectedCoverageDays,
+      bestPool,
+      nextGreenerMode,
+      carbonAlert
+    };
   };
 
   DM.INITIAL_RESTOCK_DEFAULTS = {
@@ -179,19 +420,36 @@
     const now = Date.now();
     const isMissing = s.status === 'Missing Anomaly';
     const isDone = s.status === 'Delivered';
-    const speedKmh = isMissing || isDone ? 0 : s.status === 'Delayed' ? 36 : 78;
+    const mode = DM.TRANSPORT_MODES[s.modeId || 'medium_truck'] || DM.TRANSPORT_MODES.medium_truck;
+    const speedKmh = isMissing || isDone ? 0 : s.status === 'Delayed' ? Math.round(mode.speedKmh * 0.55) : mode.speedKmh;
     const originName = DM.NETWORK_NODES[s.origin]?.name || s.origin;
     const destName = DM.NETWORK_NODES[s.dest]?.name || s.dest;
     const currentCity = s.currentCity || (isDone ? destName : s.progress < 0.2 ? originName : `En route (${originName} → ${destName})`);
     const defaultDate = new Date(now + 86400000).toISOString().slice(0, 10);
+    const skuId = s.skuId || DM.resolveSku(s.product, s.productType);
 
     return {
       ...s,
+      skuId,
+      modeId: mode.modeId,
+      modeLabel: mode.label,
+      isPooled: Boolean(s.isPooled),
+      parentPoolId: s.parentPoolId || null,
+      items: s.items || [
+        {
+          skuId,
+          productType: s.productType,
+          product: s.product,
+          qtyReams: s.qty,
+          sdgOverrideFlag: false
+        }
+      ],
       lat: geo.lat,
       lng: geo.lng,
       speedKmh,
       heading: DM.computeHeading(s.origin, s.dest),
       currentCity,
+      departureTime: s.departureTime || s.lastUpdate,
       expectedDelivery: s.expectedDelivery || defaultDate,
       silentDrop: false,
       lastHeartbeat: isMissing ? now - (DM.HEARTBEAT_TIMEOUT_MS + 2000) : now,
@@ -219,6 +477,7 @@
       qty: 500,
       origin: 'central',
       dest: 'mysuru',
+      modeId: 'medium_truck',
       carrier: 'Dunder Fleet Express',
       status: 'In Transit',
       progress: 0.42,
@@ -233,6 +492,7 @@
       qty: 350,
       origin: 'central',
       dest: 'kalaburagi',
+      modeId: 'heavy_truck',
       carrier: 'Deccan Paper Haulers',
       status: 'Delayed',
       progress: 0.65,
@@ -247,6 +507,7 @@
       qty: 300,
       origin: 'mangaluru',
       dest: 'hubballi',
+      modeId: 'medium_truck',
       carrier: 'Malnad Freight Co.',
       status: 'Missing Anomaly',
       progress: 0.51,
@@ -261,6 +522,7 @@
       qty: 400,
       origin: 'central',
       dest: 'hubballi',
+      modeId: 'rail',
       carrier: 'Kaveri Logistics',
       status: 'Out for Delivery',
       progress: 0.85,
@@ -275,6 +537,7 @@
       qty: 250,
       origin: 'hubballi',
       dest: 'kalaburagi',
+      modeId: 'rail',
       carrier: 'Dunder Fleet Express',
       status: 'Rerouted',
       progress: 0.72,
@@ -289,6 +552,7 @@
       qty: 200,
       origin: 'mangaluru',
       dest: 'central',
+      modeId: 'van',
       carrier: 'Malnad Freight Co.',
       status: 'Delivered',
       progress: 1.0,

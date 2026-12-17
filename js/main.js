@@ -94,9 +94,18 @@
   // Product cascading dropdowns (New Shipment + Restock Entry)
   UI.populateProductDropdowns('formProductType', 'formProduct');
   UI.populateProductDropdowns('restockProductType', 'restockProduct');
+  UI.populateTransportModeDropdown();
+
+  document.getElementById('branchViewSelect').addEventListener('change', (e) => {
+    UI.selectBranch(e.target.value || null);
+  });
+  document.getElementById('branchBackGlobalBtn').addEventListener('click', () => {
+    UI.selectBranch(null);
+  });
 
   document.getElementById('formProductType').addEventListener('change', () => {
     UI.populateProductDropdowns('formProductType', 'formProduct');
+    UI.renderPreOrderPreview();
   });
   document.getElementById('restockProductType').addEventListener('change', () => {
     UI.populateProductDropdowns('restockProductType', 'restockProduct');
@@ -122,6 +131,7 @@
     if (formOrigin.value && formDest.value) {
       NetworkMap.renderDispatchPreview(formOrigin.value, formDest.value);
     }
+    UI.renderPreOrderPreview();
   };
 
   const closeModal = () => {
@@ -131,6 +141,7 @@
 
   document.getElementById('openModalBtn').addEventListener('click', () => {
     syncExpectedDateBounds();
+    UI.populateTransportModeDropdown();
     modal.classList.remove('hidden');
     refreshDispatchPreview();
   });
@@ -141,24 +152,18 @@
   });
   formOrigin.addEventListener('change', refreshDispatchPreview);
   formDest.addEventListener('change', refreshDispatchPreview);
+  document.getElementById('formProduct').addEventListener('change', () => UI.renderPreOrderPreview());
+  document.getElementById('formQty').addEventListener('input', () => UI.renderPreOrderPreview());
+  document.getElementById('formMode').addEventListener('change', () => UI.renderPreOrderPreview());
 
-  UI.onPrefillOrder = ({ dest, productType, product, qty }) => {
-    syncExpectedDateBounds();
-    UI.populateProductDropdowns('formProductType', 'formProduct', productType, product);
-    formOrigin.value = dest === 'central' ? 'hubballi' : 'central';
-    formDest.value = dest;
-    document.getElementById('formQty').value = Math.max(1, qty || 25);
-    modal.classList.remove('hidden');
-    refreshDispatchPreview();
-  };
-
-  document.getElementById('newShipmentForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
+  async function submitNewOrder({ sdgOverrideFlag = false } = {}) {
     const productType = document.getElementById('formProductType').value;
     const product = document.getElementById('formProduct').value;
+    const skuId = DM.resolveSku ? DM.resolveSku(product, productType) : 'SKU-A4';
     const origin = formOrigin.value;
     const dest = formDest.value;
     const qty = parseInt(document.getElementById('formQty').value, 10) || 1;
+    const modeId = document.getElementById('formMode').value || 'medium_truck';
     const carrier = document.getElementById('formCarrier').value;
     const expectedDelivery = formExpectedDate.value;
     const todayStr = new Date().toISOString().slice(0, 10);
@@ -188,6 +193,13 @@
       return;
     }
 
+    const mode = (AppState.transportModes || DM.TRANSPORT_MODES || {})[modeId];
+    if (mode && qty > mode.capacityReams) {
+      formError.textContent = `Quantity ${qty} exceeds ${mode.label} capacity (${mode.capacityReams} reams). Select Heavy Freight / Rail or lower quantity.`;
+      formError.classList.remove('hidden');
+      return;
+    }
+
     try {
       await Telemetry.dispatchShipment({
         origin,
@@ -195,14 +207,63 @@
         qty,
         productType,
         product,
+        skuId,
+        modeId,
         carrier,
-        expectedDelivery
+        expectedDelivery,
+        sdgOverrideFlag
       });
       closeModal();
     } catch (err) {
       formError.textContent = err.message;
       formError.classList.remove('hidden');
     }
+  }
+
+  document.getElementById('poolOfferBtn').addEventListener('click', async () => {
+    const btn = document.getElementById('poolOfferBtn');
+    const poolId = btn.dataset.poolId;
+    if (!poolId) return;
+    const productType = document.getElementById('formProductType').value;
+    const product = document.getElementById('formProduct').value;
+    const skuId = DM.resolveSku ? DM.resolveSku(product, productType) : 'SKU-A4';
+    const qty = parseInt(document.getElementById('formQty').value, 10) || 1;
+    try {
+      await Telemetry.poolOrder(poolId, { qty, productType, product, skuId });
+      closeModal();
+    } catch (err) {
+      formError.textContent = err.message;
+      formError.classList.remove('hidden');
+    }
+  });
+
+  document.getElementById('carbonSwitchGreenerBtn').addEventListener('click', () => {
+    const preview = UI.renderPreOrderPreview();
+    if (preview && preview.nextGreenerMode) {
+      document.getElementById('formMode').value = preview.nextGreenerMode.modeId;
+      UI.renderPreOrderPreview();
+      UI.showToast('Switched Mode', `Selected greener transport: ${preview.nextGreenerMode.label}.`, 'delivered');
+    }
+  });
+
+  document.getElementById('carbonOverrideBtn').addEventListener('click', () => {
+    submitNewOrder({ sdgOverrideFlag: true });
+  });
+
+  UI.onPrefillOrder = ({ dest, productType, product, qty }) => {
+    syncExpectedDateBounds();
+    UI.populateProductDropdowns('formProductType', 'formProduct', productType, product);
+    UI.populateTransportModeDropdown();
+    formOrigin.value = dest === 'central' ? 'hubballi' : 'central';
+    formDest.value = dest;
+    document.getElementById('formQty').value = Math.max(1, qty || 25);
+    modal.classList.remove('hidden');
+    refreshDispatchPreview();
+  };
+
+  document.getElementById('newShipmentForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    await submitNewOrder({ sdgOverrideFlag: false });
   });
 
   // Update Status Modal Bindings

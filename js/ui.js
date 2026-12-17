@@ -76,6 +76,102 @@
       }
     },
 
+    populateTransportModeDropdown(selectedModeId) {
+      const modeEl = document.getElementById('formMode');
+      if (!modeEl) return;
+      const modes = Object.values(DM.AppState.transportModes || DM.TRANSPORT_MODES || {});
+      const prev = selectedModeId || modeEl.value || 'medium_truck';
+      modeEl.innerHTML = modes
+        .map(
+          (m) =>
+            `<option value="${m.modeId}">${m.label} (Max ${m.capacityReams} rm · ${m.co2FactorKgPerTkm} kg/t-km)</option>`
+        )
+        .join('');
+      if (modes.some((m) => m.modeId === prev)) {
+        modeEl.value = prev;
+      }
+    },
+
+    renderPreOrderPreview() {
+      const originEl = document.getElementById('formOrigin');
+      const destEl = document.getElementById('formDest');
+      const typeEl = document.getElementById('formProductType');
+      const prodEl = document.getElementById('formProduct');
+      const qtyEl = document.getElementById('formQty');
+      const modeEl = document.getElementById('formMode');
+      if (!originEl || !destEl || !qtyEl || !modeEl || typeof DM.computePreOrderPreview !== 'function') {
+        return null;
+      }
+
+      const originId = originEl.value;
+      const destId = destEl.value;
+      const productType = typeEl ? typeEl.value : 'Paper & Office Supplies';
+      const productName = prodEl ? prodEl.value : 'A4 Standard Reams';
+      const skuId = DM.resolveSku ? DM.resolveSku(productName, productType) : 'SKU-A4';
+      const qty = Math.max(1, parseInt(qtyEl.value, 10) || 1);
+      const modeId = modeEl.value || 'medium_truck';
+
+      const preview = DM.computePreOrderPreview({
+        originId,
+        destId,
+        skuId,
+        productName,
+        qty,
+        modeId,
+        inventoryItems: DM.AppState.restockItems,
+        shipments: DM.AppState.shipments
+      });
+
+      const distLabel = document.getElementById('previewDistanceLabel');
+      const sdg9El = document.getElementById('previewSdg9');
+      const sdg12El = document.getElementById('previewSdg12');
+      const sdg13El = document.getElementById('previewSdg13');
+      const poolBanner = document.getElementById('poolOfferBanner');
+      const poolText = document.getElementById('poolOfferText');
+      const poolBtn = document.getElementById('poolOfferBtn');
+      const alertBox = document.getElementById('carbonAlertBox');
+      const alertMsg = document.getElementById('carbonAlertMessage');
+
+      if (distLabel) distLabel.textContent = `${preview.distanceKm} km · ${preview.mode.label}`;
+      if (sdg9El) {
+        sdg9El.innerHTML = preview.recommendedQty > 0
+          ? `<span class="text-green-400 font-semibold">+${Math.min(qty, preview.recommendedQty)} gap fill</span> (Need ${preview.recommendedQty})`
+          : `<span class="text-blue-300">Covered (${preview.stockOnHand} on hand + ${preview.incomingQty} in)</span>`;
+      }
+      if (sdg12El) {
+        sdg12El.innerHTML = preview.excessQty > 0
+          ? `<span class="text-amber-400 font-semibold">⚠ +${preview.excessQty} excess</span> (Rec: ${preview.recommendedQty})`
+          : `<span class="text-green-400 font-semibold">Optimal (0 excess)</span>`;
+      }
+      if (sdg13El) {
+        sdg13El.innerHTML = `<span class="font-semibold text-white">${preview.co2Kg} kg CO₂</span>`;
+      }
+
+      if (poolBanner && poolText && poolBtn) {
+        if (preview.bestPool) {
+          poolBanner.classList.remove('hidden');
+          poolText.textContent = `Active ${preview.bestPool.shipment.id} on ${originId} → ${destId} has ${preview.bestPool.freeReams} reams spare capacity.`;
+          poolBtn.textContent = `Pool with ${preview.bestPool.shipment.id} (${preview.bestPool.freeReams} reams free)`;
+          poolBtn.dataset.poolId = preview.bestPool.shipment.id;
+        } else {
+          poolBanner.classList.add('hidden');
+          delete poolBtn.dataset.poolId;
+        }
+      }
+
+      if (alertBox && alertMsg) {
+        if (preview.carbonAlert) {
+          alertBox.classList.remove('hidden');
+          const c = preview.carbonAlert;
+          alertMsg.innerHTML = `Dispatching now via <b>${preview.mode.label}</b> emits <b class="text-amber-300">+${c.penaltyKg} kg CO₂</b> compared to <b>${c.greenerLabel}</b> (which saves <b class="text-green-400">${c.savedKg} kg CO₂</b>).`;
+        } else {
+          alertBox.classList.add('hidden');
+        }
+      }
+
+      return preview;
+    },
+
     renderLogs() {
       const eventLogEl = document.getElementById('eventLog');
       eventLogEl.innerHTML = DM.AppState.logs
@@ -225,7 +321,10 @@
               <td class="py-3 px-3 font-mono tabular-nums font-bold text-white whitespace-nowrap">${s.id}</td>
               <td class="py-3 px-3 text-slate-300 whitespace-nowrap">${s.productType || 'Electronics'}</td>
               <td class="py-3 px-3 text-white font-medium whitespace-nowrap">
-                <div>${s.product || s.cargo}</div>
+                <div class="flex items-center gap-1.5">
+                  <span>${s.product || s.cargo}</span>
+                  ${s.isPooled ? `<span class="px-1.5 py-0.5 rounded bg-purple-500/20 border border-purple-500/40 text-purple-300 text-[9px] font-semibold">Pooled (${(s.items || []).length || 2})</span>` : ''}
+                </div>
                 <div class="text-[10px] font-mono tabular-nums text-slate-400 mt-0.5">${hbBadge}</div>
               </td>
               <td class="py-3 px-3 font-mono tabular-nums text-slate-200 whitespace-nowrap">${s.qty}</td>
@@ -236,7 +335,7 @@
               </td>
               <td class="py-3 px-3 text-slate-200 whitespace-nowrap">
                 <div>${s.currentCity || nodes[s.origin].name}</div>
-                <div class="text-[10px] text-slate-400">${s.carrier}</div>
+                <div class="text-[10px] text-slate-400">${s.modeLabel || 'Medium Rigid Truck'} · ${s.carrier}</div>
               </td>
               <td class="py-3 px-3 min-w-[130px]">
                 <div class="flex items-center justify-between text-[11px] mb-1">
@@ -446,7 +545,10 @@
       }
 
       document.getElementById('drawerShipmentId').textContent = s.id;
-      document.getElementById('drawerCargo').textContent = `${s.qty} ${s.product || s.cargo} (${s.productType || 'Item'}) · ${s.carrier}`;
+      const pooledNote = Array.isArray(s.items) && s.items.length > 1
+        ? ` [Pooled: ${s.items.map((it) => `${it.qtyReams} ${it.product}`).join(' + ')}]`
+        : '';
+      document.getElementById('drawerCargo').textContent = `${s.qty} ${s.product || s.cargo} (${s.modeLabel || 'Truck'}) · ${s.carrier}${pooledNote}`;
       document.getElementById('drawerRoute').textContent = `${nodes[s.origin].name} → ${nodes[s.dest].name} · Current city: ${s.currentCity || nodes[s.origin].name}`;
       document.getElementById('drawerStatusBadge').innerHTML = `
         <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${st.bg} ${st.text} ${st.border}">
@@ -506,15 +608,153 @@
         : '<div class="text-xs text-slate-500">No tracking history yet.</div>';
     },
 
+    selectBranch(branchId) {
+      DM.AppState.selectedBranchId = branchId || null;
+      const sel = document.getElementById('branchViewSelect');
+      if (sel) sel.value = DM.AppState.selectedBranchId || '';
+      this.renderBranchDashboard();
+      if (branchId) {
+        const dashEl = document.getElementById('branchDashboardSection');
+        if (dashEl) dashEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    },
+
+    renderBranchDashboard() {
+      const section = document.getElementById('branchDashboardSection');
+      if (!section) return;
+      const branchId = DM.AppState.selectedBranchId;
+      const node = branchId ? DM.AppState.nodes[branchId] : null;
+      if (!node) {
+        section.classList.add('hidden');
+        return;
+      }
+      section.classList.remove('hidden');
+
+      const { restockItems, shipments, usageLogs, auditEvents, nodes } = DM.AppState;
+      const branchRestock = (restockItems || []).filter((r) => r.branchId === branchId);
+      const totalUsagePerDay = branchRestock.reduce((sum, r) => sum + Number(r.avgDailyUsage || 0), 0);
+      const totalIncoming = (shipments || [])
+        .filter((s) => s.dest === branchId && s.status !== 'Delivered')
+        .reduce((sum, s) => sum + Number(s.qty || 0), 0);
+      const daysLeft = totalUsagePerDay > 0 ? (node.stock / totalUsagePerDay).toFixed(1) : '∞';
+      const capPct = Math.round((node.stock / Math.max(1, node.capacity)) * 100);
+
+      document.getElementById('branchDashTitle').textContent = `${node.name} (${node.short})`;
+      document.getElementById('branchDashMeta').textContent = `${node.role} · Status: ${node.status || 'Active'} · Lat ${node.lat}, Lng ${node.lng}`;
+      document.getElementById('branchKpiStock').textContent = `${node.stock.toLocaleString()} / ${node.capacity.toLocaleString()}`;
+      document.getElementById('branchKpiStockSub').textContent = `${capPct}% capacity utilized`;
+      document.getElementById('branchKpiDaysLeft').textContent = daysLeft === '∞' ? 'No burn' : `${daysLeft} d`;
+      document.getElementById('branchKpiUsage').textContent = `${Number(totalUsagePerDay.toFixed(1))} / day`;
+      document.getElementById('branchKpiIncoming').textContent = `${totalIncoming.toLocaleString()} units`;
+
+      const skuBody = document.getElementById('branchSkuTableBody');
+      if (skuBody) {
+        skuBody.innerHTML = branchRestock.length
+          ? branchRestock
+              .map(
+                (r) => `
+              <tr>
+                <td class="py-2 px-3 text-white font-medium">${r.product}</td>
+                <td class="py-2 px-3 font-mono text-slate-200">${r.stockOnHand}</td>
+                <td class="py-2 px-3 font-mono text-slate-300">${r.avgDailyUsage}/d</td>
+                <td class="py-2 px-3 font-mono text-blue-400">${r.incomingQty}</td>
+                <td class="py-2 px-3 font-mono text-slate-300">${r.runOutDate}</td>
+              </tr>
+            `
+              )
+              .join('')
+          : '<tr><td colspan="5" class="py-4 text-center text-slate-400">No tracked SKUs for this branch yet.</td></tr>';
+      }
+
+      const shipList = document.getElementById('branchShipmentsList');
+      if (shipList) {
+        const related = (shipments || []).filter((s) => s.origin === branchId || s.dest === branchId);
+        shipList.innerHTML = related.length
+          ? related
+              .map((s) => {
+                const dir = s.dest === branchId ? 'INBOUND' : 'OUTBOUND';
+                const dirCls = s.dest === branchId ? 'text-green-400 bg-green-500/15 border-green-500/30' : 'text-blue-300 bg-blue-500/15 border-blue-500/30';
+                return `
+                  <div class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 flex items-center justify-between gap-2">
+                    <div>
+                      <div class="flex items-center gap-2">
+                        <span class="px-1.5 py-0.5 rounded text-[9px] font-bold border ${dirCls}">${dir}</span>
+                        <span class="font-mono font-bold text-white">${s.id}</span>
+                        <span class="text-slate-300">${s.qty} ${s.product}</span>
+                      </div>
+                      <div class="text-[11px] text-slate-400 mt-0.5">${nodes[s.origin]?.name || s.origin} → ${nodes[s.dest]?.name || s.dest} · ${s.modeLabel || 'Truck'}</div>
+                    </div>
+                    <span class="text-[11px] font-semibold text-slate-200">${s.status}</span>
+                  </div>
+                `;
+              })
+              .join('')
+          : '<div class="text-slate-400 py-3">No inbound or outbound shipments for this branch.</div>';
+      }
+
+      const usageEl = document.getElementById('branchUsageLogsList');
+      if (usageEl) {
+        const logs = (usageLogs || []).filter((u) => u.branchId === branchId);
+        usageEl.innerHTML = logs.length
+          ? logs
+              .map(
+                (u) => `
+              <div class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 flex items-center justify-between">
+                <div>
+                  <span class="font-semibold text-white">${u.product}</span>
+                  <span class="text-slate-400 ml-2 font-mono">${u.loggedDate}</span>
+                </div>
+                <span class="font-mono font-bold text-purple-300">-${u.qtyUsed} units</span>
+              </div>
+            `
+              )
+              .join('')
+          : '<div class="text-slate-400 py-3">No usage logged yet for this branch.</div>';
+      }
+
+      const auditEl = document.getElementById('branchAuditLogList');
+      if (auditEl) {
+        const evts = (auditEvents || []).filter(
+          (a) => a.branchId === branchId || (a.shipmentId && (shipments || []).some((s) => s.id === a.shipmentId && (s.origin === branchId || s.dest === branchId)))
+        );
+        auditEl.innerHTML = evts.length
+          ? evts
+              .map((a) => {
+                const isOverride = a.eventType === 'override_carbon';
+                const badgeCls = isOverride
+                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                  : 'bg-slate-800 text-slate-300 border-slate-600';
+                return `
+                  <div class="bg-slate-900 border ${isOverride ? 'border-amber-500/40' : 'border-slate-700'} rounded-lg px-3 py-2">
+                    <div class="flex items-center justify-between text-[10px] mb-0.5">
+                      <span class="px-1.5 py-0.5 rounded border font-semibold uppercase ${badgeCls}">${a.eventType}</span>
+                      <span class="font-mono text-slate-400">${a.time || a.createdAt}</span>
+                    </div>
+                    <div class="text-slate-200">${a.message}</div>
+                  </div>
+                `;
+              })
+              .join('')
+          : '<div class="text-slate-400 py-3">No branch audit events recorded yet.</div>';
+      }
+    },
+
     renderInventory() {
       const grid = document.getElementById('inventoryGrid');
+      const activeBranch = DM.AppState.selectedBranchId;
       grid.innerHTML = Object.values(DM.AppState.nodes)
         .map((n) => {
           const pct = Math.round((n.stock / n.capacity) * 100);
           const isLow = pct < 35;
+          const isSelected = activeBranch === n.id;
           const barColor = isLow ? 'bg-amber-500' : pct > 75 ? 'bg-green-500' : 'bg-blue-500';
+          const borderCls = isSelected
+            ? 'border-blue-500 ring-1 ring-blue-500/50'
+            : isLow
+              ? 'border-amber-500/50'
+              : 'border-slate-700 hover:border-slate-500';
           return `
-            <div class="bg-slate-900 border ${isLow ? 'border-amber-500/50' : 'border-slate-700'} rounded-lg p-3">
+            <button type="button" data-branch-card="${n.id}" title="Open ${n.name} Dashboard" class="branch-card-btn text-left bg-slate-900 border ${borderCls} rounded-lg p-3 transition cursor-pointer">
               <div class="flex items-center justify-between">
                 <span class="text-xs font-semibold text-white">${n.id === 'central' ? 'Bengaluru WH' : n.name}</span>
                 <span class="text-[10px] font-mono tabular-nums ${isLow ? 'text-amber-400 font-bold' : 'text-slate-400'}">${pct}%</span>
@@ -524,12 +764,18 @@
               </div>
               <div class="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-400 mt-1.5">
                 <span>${n.stock.toLocaleString()} units</span>
-                <span class="font-sans">${isLow ? 'LOW STOCK' : 'OK'}</span>
+                <span class="font-sans">${isLow ? 'LOW STOCK' : 'Inspect →'}</span>
               </div>
-            </div>
+            </button>
           `;
         })
         .join('');
+
+      grid.querySelectorAll('.branch-card-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.selectBranch(btn.dataset.branchCard);
+        });
+      });
     },
 
     renderAll() {
@@ -539,6 +785,7 @@
       this.renderTable();
       this.renderRestock();
       this.renderInventory();
+      this.renderBranchDashboard();
       this.renderLogs();
       this.populateUpdateModalOptions();
       this.renderTrackingDrawer();

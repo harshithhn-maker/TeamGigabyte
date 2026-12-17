@@ -148,15 +148,182 @@ test('legacy paper-version SQLite shipments.db is upgraded automatically with ze
   const migrated = globalThis.DM.AppState.shipments.find((s) => s.id === 'DM-900');
   assert.ok(migrated);
   assert.equal(migrated.productType, 'Paper & Office Supplies');
-  assert.equal(migrated.product, 'A4 Standard');
+  assert.equal(migrated.product, 'A4 Standard Reams');
   assert.equal(migrated.qty, 500);
   assert.ok(migrated.breadcrumbs.length >= 1);
 
   const restockMatch = globalThis.DM.AppState.restockItems.find(
-    (r) => r.branchId === 'mysuru' && r.product === 'A4 Standard'
+    (r) => r.branchId === 'mysuru' && r.product === 'A4 Standard Reams'
   );
   assert.ok(restockMatch);
   assert.equal(restockMatch.incomingQty, 500);
+
+  const fkErrors = dbLayer.db.prepare('PRAGMA foreign_key_check').all();
+  assert.deepEqual(fkErrors, []);
+});
+
+test('CP2-version SQLite schema migrates cleanly to 3NF with zero foreign_key_check errors', (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-cp2-'));
+  const cp2Path = path.join(tmpDir, 'shipments.db');
+
+  const oldDb = new DatabaseSync(cp2Path);
+  oldDb.exec(`
+    CREATE TABLE nodes (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      short TEXT NOT NULL,
+      x REAL NOT NULL,
+      y REAL NOT NULL,
+      lat REAL NOT NULL,
+      lng REAL NOT NULL,
+      stock INTEGER NOT NULL,
+      capacity INTEGER NOT NULL,
+      role TEXT NOT NULL
+    );
+    CREATE TABLE shipments (
+      id TEXT PRIMARY KEY,
+      product_type TEXT,
+      product TEXT,
+      cargo TEXT,
+      qty INTEGER,
+      origin TEXT,
+      dest TEXT,
+      carrier TEXT,
+      status TEXT,
+      progress REAL,
+      eta TEXT,
+      expected_delivery TEXT,
+      current_city TEXT,
+      last_update TEXT,
+      lat REAL,
+      lng REAL,
+      speed_kmh INTEGER,
+      heading TEXT,
+      silent_drop INTEGER,
+      last_heartbeat INTEGER,
+      heartbeat_lost INTEGER
+    );
+    CREATE TABLE restock_items (
+      id TEXT PRIMARY KEY,
+      branch_id TEXT,
+      product_type TEXT,
+      product TEXT,
+      stock_on_hand INTEGER,
+      delivery_days INTEGER,
+      safety_days INTEGER,
+      avg_daily_usage REAL
+    );
+    CREATE TABLE usage_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      restock_id TEXT,
+      qty_used INTEGER,
+      logged_date TEXT,
+      logged_at INTEGER
+    );
+    INSERT INTO nodes VALUES ('central', 'Central Warehouse', 'BLR-WH', 400, 195, 12.9716, 77.5946, 4000, 5000, 'Hub');
+    INSERT INTO nodes VALUES ('mysuru', 'Mysuru', 'MYS', 300, 260, 12.2958, 76.6394, 900, 2000, 'Branch');
+    INSERT INTO shipments (id, product_type, product, cargo, qty, origin, dest, carrier, status, progress)
+    VALUES ('DM-777', 'Electronics', 'Laptops', '40 Laptops', 40, 'central', 'mysuru', 'Dunder Fleet Express', 'In Transit', 0.35);
+    INSERT INTO restock_items VALUES ('mysuru::Laptops', 'mysuru', 'Electronics', 'Laptops', 12, 2, 2, 4);
+    INSERT INTO usage_logs (restock_id, qty_used, logged_date, logged_at) VALUES ('mysuru::Laptops', 4, '2026-12-17', 1765900000000);
+  `);
+  oldDb.close();
+
+  const dbLayer = initDatabase(cp2Path, globalThis.DM);
+  t.after(() => {
+    try { dbLayer.db.close(); } catch {}
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  dbLayer.loadIntoAppState(globalThis.DM.AppState);
+  const migrated = globalThis.DM.AppState.shipments.find((s) => s.id === 'DM-777');
+  assert.ok(migrated);
+  assert.equal(migrated.qty, 40);
+  assert.ok(Array.isArray(migrated.items) && migrated.items.length === 1);
+  assert.ok(globalThis.DM.AppState.usageLogs.some((u) => u.branchId === 'mysuru' && u.qtyUsed === 4));
+  const fkErrors = dbLayer.db.prepare('PRAGMA foreign_key_check').all();
+  assert.deepEqual(fkErrors, []);
+});
+
+test('multi-modal capacity enforcement, corridor pooling, SDG pre-order preview, and carbon override audit', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-3nf-'));
+  const dbPath = path.join(tmpDir, 'shipments.db');
+
+  const server = createTelemetryServer({ tickIntervalMs: 5000, dbPath, maxSseClients: 2 });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const futureDate = new Date(Date.now() + 86400000 * 3).toISOString().slice(0, 10);
+
+  // 1. Capacity check rejects 250 reams on Light Van (max 200)
+  const overCapRes = await requestJson(baseUrl, 'POST', '/api/shipments', {
+    origin: 'central',
+    dest: 'mysuru',
+    qty: 250,
+    productType: 'Paper & Office Supplies',
+    product: 'A4 Standard Reams',
+    modeId: 'van',
+    expectedDelivery: futureDate
+  });
+  assert.equal(overCapRes.status, 400);
+  assert.match(overCapRes.data.error, /exceeds .* capacity/i);
+
+  // 2. Dispatch with carbon override logs override_carbon in audit_events
+  const overrideRes = await requestJson(baseUrl, 'POST', '/api/shipments', {
+    origin: 'central',
+    dest: 'hubballi',
+    qty: 120,
+    productType: 'Paper & Office Supplies',
+    product: 'A4 Standard Reams',
+    modeId: 'medium_truck',
+    expectedDelivery: futureDate,
+    sdgOverrideFlag: true
+  });
+  assert.equal(overrideRes.status, 201);
+  const newTripId = overrideRes.data.shipment.id;
+  assert.equal(overrideRes.data.shipment.items[0].sdgOverrideFlag, true);
+  assert.ok(
+    overrideRes.data.snapshot.auditEvents.some(
+      (a) => a.eventType === 'override_carbon' && a.shipmentId === newTripId
+    )
+  );
+
+  // 3. Same-corridor pooling attaches a second order to the trip and increases co2SavedKg
+  const beforeCo2 = overrideRes.data.snapshot.co2SavedKg;
+  const poolRes = await requestJson(baseUrl, 'POST', `/api/shipments/${newTripId}/pool`, {
+    qty: 80,
+    productType: 'Electronics',
+    product: 'Laptops'
+  });
+  assert.equal(poolRes.status, 200);
+  assert.equal(poolRes.data.shipment.isPooled, true);
+  assert.equal(poolRes.data.shipment.qty, 200);
+  assert.equal(poolRes.data.shipment.items.length, 2);
+  assert.ok(poolRes.data.snapshot.co2SavedKg > beforeCo2);
+  assert.ok(
+    poolRes.data.snapshot.auditEvents.some(
+      (a) => a.eventType === 'pool_join' && a.shipmentId === newTripId
+    )
+  );
+
+  // 4. Pre-order SDG preview helper detects pool option, carbon alert, and excess buffer risk
+  const preview = globalThis.DM.computePreOrderPreview({
+    originId: 'central',
+    destId: 'hubballi',
+    productName: 'A4 Standard Reams',
+    qty: 150,
+    modeId: 'air',
+    inventoryItems: poolRes.data.snapshot.restockItems,
+    shipments: poolRes.data.snapshot.shipments
+  });
+  assert.ok(preview.co2Kg > 0);
+  assert.ok(preview.carbonAlert && preview.carbonAlert.penaltyKg > 0);
+  assert.ok(preview.bestPool && preview.bestPool.freeReams >= 150);
 });
 
 test('SQLite SSE server supports shipments, restock usage, delivered lock, and SSE cap', async (t) => {
