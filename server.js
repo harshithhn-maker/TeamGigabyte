@@ -539,11 +539,13 @@ function createTelemetryServer(options = {}) {
 
     if (req.method === 'POST' && (urlPath === '/memo' || urlPath === '/api/memo')) {
       try {
+        const startMs = Date.now();
         const body = await readJsonBody(req);
         const memo = String(body.memo || '').trim();
         const validation = DM.validateMemoInput(memo, AppState);
 
         if (!validation.valid) {
+          const latencyMs = Math.max(1, Date.now() - startMs);
           const ignoredCard = {
             status: 'ignored',
             provider: 'Ignored',
@@ -552,7 +554,12 @@ function createTelemetryServer(options = {}) {
             action_taken: 'None (ignored — no state changed).',
             affected_branches: [],
             sdg_delta: {},
-            trace: [`Ignored memo "${memo}": ${validation.reason}`]
+            trace: [`Ignored memo "${memo}": ${validation.reason}`],
+            meta: {
+              latencyMs,
+              matchedRule: 'relevance_guardrail',
+              fallbackReason: 'Rejected at pre-LLM supply-chain relevance guardrail.'
+            }
           };
           AppState.lastMemoDecision = ignoredCard;
           const toast = { title: 'Memo Ignored', message: validation.reason, type: 'info' };
@@ -560,7 +567,15 @@ function createTelemetryServer(options = {}) {
           return sendJson(res, 200, { ...ignoredCard, snapshot, toast });
         }
 
+        const sdgSnapBefore = DM.computeSdgBreakdown(AppState);
+        const beforeMetrics = {
+          sdg9: Number(sdgSnapBefore.sdg9.scorePct ?? 0),
+          sdg12: Number(sdgSnapBefore.sdg12.total ?? 0),
+          sdg13: Number(sdgSnapBefore.sdg13.totalKg ?? 0)
+        };
+
         let decision = null;
+        const fallbackNotes = [];
         // 1. Optional Gemini primary -> Groq fallback -> Deterministic Rule-Based Fallback
         const geminiKey = process.env.GEMINI_API_KEY;
         const groqKey = process.env.GROQ_API_KEY;
@@ -583,6 +598,8 @@ function createTelemetryServer(options = {}) {
                   decision = {
                     status: 'ignored',
                     provider: 'Ignored',
+                    matchedRule: 'llm_relevance_guardrail',
+                    fallbackReason: 'Gemini classified memo as unrelated to supply-chain operations.',
                     reason: parsed.reason || DM.MEMO_IGNORE_REASON,
                     thought: parsed.thought || 'Gemini classified memo as unrelated to supply chain operations.',
                     action_taken: 'None (ignored — no state changed).',
@@ -598,14 +615,22 @@ function createTelemetryServer(options = {}) {
                     ...parsed,
                     status: 'executed',
                     provider: 'Gemini',
+                    matchedRule: parsed.matched_rule || fallbackExec.matchedRule || 'gemini_llm_intent',
+                    fallbackReason: null,
                     execution: fallbackExec.status === 'ignored' ? { type: 'none' } : fallbackExec.execution
                   };
                 }
+              } else {
+                fallbackNotes.push('Gemini response did not contain valid JSON.');
               }
+            } else {
+              fallbackNotes.push(`Gemini HTTP ${gRes.status}.`);
             }
-          } catch {
-            // Fall through to Groq
+          } catch (gErr) {
+            fallbackNotes.push(`Gemini request failed (${gErr.message || 'network'}).`);
           }
+        } else {
+          fallbackNotes.push('GEMINI_API_KEY not configured.');
         }
 
         if (!decision && groqKey && typeof fetch === 'function') {
@@ -629,6 +654,8 @@ function createTelemetryServer(options = {}) {
                   decision = {
                     status: 'ignored',
                     provider: 'Ignored',
+                    matchedRule: 'llm_relevance_guardrail',
+                    fallbackReason: `Groq fallback (${fallbackNotes.join(' ')}) classified memo as unrelated.`,
                     reason: parsed.reason || DM.MEMO_IGNORE_REASON,
                     thought: parsed.thought || 'Groq classified memo as unrelated to supply chain operations.',
                     action_taken: 'None (ignored — no state changed).',
@@ -644,21 +671,31 @@ function createTelemetryServer(options = {}) {
                     ...parsed,
                     status: 'executed',
                     provider: 'Groq',
+                    matchedRule: parsed.matched_rule || fallbackExec.matchedRule || 'groq_llm_intent',
+                    fallbackReason: fallbackNotes.join(' ') || 'Switched to Groq fallback.',
                     execution: fallbackExec.status === 'ignored' ? { type: 'none' } : fallbackExec.execution
                   };
                 }
+              } else {
+                fallbackNotes.push('Groq response did not contain valid JSON.');
               }
+            } else {
+              fallbackNotes.push(`Groq HTTP ${qRes.status}.`);
             }
-          } catch {
-            // Fall through to deterministic rule-based fallback
+          } catch (qErr) {
+            fallbackNotes.push(`Groq request failed (${qErr.message || 'network'}).`);
           }
+        } else if (!decision) {
+          fallbackNotes.push('GROQ_API_KEY not configured.');
         }
 
         if (!decision) {
           decision = DM.interpretMemoOffline(memo, AppState);
+          decision.fallbackReason = `${fallbackNotes.join(' ')} Executed deterministic rule-based engine.`.trim();
         }
 
         if (decision.status === 'ignored') {
+          const latencyMs = Math.max(1, Date.now() - startMs);
           const ignoredCard = {
             status: 'ignored',
             provider: 'Ignored',
@@ -667,7 +704,12 @@ function createTelemetryServer(options = {}) {
             action_taken: 'None (ignored — no state changed).',
             affected_branches: [],
             sdg_delta: {},
-            trace: decision.trace || []
+            trace: decision.trace || [],
+            meta: {
+              latencyMs,
+              matchedRule: decision.matchedRule || 'relevance_guardrail',
+              fallbackReason: decision.fallbackReason || 'Input lacked an actionable supply-chain entity or intent.'
+            }
           };
           AppState.lastMemoDecision = ignoredCard;
           const toast = { title: 'Memo Ignored', message: ignoredCard.reason, type: 'info' };
@@ -698,6 +740,14 @@ function createTelemetryServer(options = {}) {
           dbLayer.updatePoliciesTx(AppState, exec.patch);
         }
 
+        const sdgSnapAfter = DM.computeSdgBreakdown(AppState);
+        const afterMetrics = {
+          sdg9: Number(sdgSnapAfter.sdg9.scorePct ?? 0),
+          sdg12: Number(sdgSnapAfter.sdg12.total ?? 0),
+          sdg13: Number(sdgSnapAfter.sdg13.totalKg ?? 0)
+        };
+        const latencyMs = Math.max(1, Date.now() - startMs);
+
         const cleanCard = {
           status: 'executed',
           provider: decision.provider || 'Fallback (Rule-based)',
@@ -705,7 +755,16 @@ function createTelemetryServer(options = {}) {
           action_taken: decision.action_taken,
           affected_branches: decision.affected_branches || [],
           sdg_delta: decision.sdg_delta || {},
-          trace: decision.trace || []
+          trace: decision.trace || [],
+          meta: {
+            latencyMs,
+            matchedRule: decision.matchedRule || 'rule_engine',
+            fallbackReason: decision.fallbackReason ?? null,
+            sdgComparison: {
+              before: beforeMetrics,
+              after: afterMetrics
+            }
+          }
         };
         AppState.lastMemoDecision = cleanCard;
         AppState.addLog(`CP4 Agent [${cleanCard.provider}]: ${cleanCard.action_taken}`, 'reroute');

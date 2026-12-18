@@ -641,7 +641,20 @@ test('CP4 policies, NETWORK_EDGES shortest-path optimizer, surplus auto-rebalanc
   assert.ok(typeof memoRes.data.action_taken === 'string' && memoRes.data.action_taken.length > 5);
   assert.ok(Array.isArray(memoRes.data.affected_branches));
   assert.ok(memoRes.data.sdg_delta && typeof memoRes.data.sdg_delta === 'object');
+  assert.ok(memoRes.data.meta && typeof memoRes.data.meta.latencyMs === 'number');
+  assert.ok(typeof memoRes.data.meta.matchedRule === 'string' && memoRes.data.meta.matchedRule.length > 0);
+  assert.ok(memoRes.data.meta.sdgComparison && memoRes.data.meta.sdgComparison.before && memoRes.data.meta.sdgComparison.after);
+  assert.equal(typeof memoRes.data.meta.sdgComparison.before.sdg12, 'number');
+  assert.equal(typeof memoRes.data.meta.sdgComparison.before.sdg13, 'number');
   assert.ok(memoRes.data.snapshot.lastMemoDecision);
+
+  const memoRouteRes = await requestJson(baseUrl, 'POST', '/memo', {
+    memo: 'Reroute DM-103 avoiding Hubballi delay'
+  });
+  assert.equal(memoRouteRes.status, 200);
+  assert.equal(memoRouteRes.data.status, 'executed');
+  assert.equal(memoRouteRes.data.meta.matchedRule, 'shipment_route_optimize (DM-103)');
+  assert.equal(typeof memoRouteRes.data.meta.sdgComparison.after.sdg13, 'number');
 
   // 6. Alert deduplication cooldown fires once then suppresses repeats inside alertCooldownMs
   const dbLayer = initDatabase(path.join(tmpDir, 'cooldown.db'), globalThis.DM);

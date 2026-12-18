@@ -705,6 +705,15 @@
       scheduleInvalidateSize();
     },
 
+    focusNode(nodeId) {
+      const n = DM.AppState.nodes[nodeId];
+      if (!n) return;
+      openNodeInspector(nodeId);
+      if (this.mode === 'geo' && leafletMap && typeof leafletMap.panTo === 'function') {
+        leafletMap.panTo([n.lat, n.lng]);
+      }
+    },
+
     renderDispatchPreview(originId, destId) {
       const container = document.getElementById('dispatchPreviewMap');
       if (!container) return;

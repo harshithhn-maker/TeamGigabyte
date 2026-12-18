@@ -423,6 +423,8 @@
       if (this.mode === 'sse') {
         return this.postJson('/memo', { memo });
       }
+      const startMs = Date.now();
+      const beforeSnap = typeof DM.computeSdgBreakdown === 'function' ? DM.computeSdgBreakdown(DM.AppState) : null;
       const decision = DM.interpretMemoOffline(memo, DM.AppState);
       if (decision.status === 'ignored') {
         const ignored = {
@@ -433,7 +435,12 @@
           action_taken: decision.action_taken,
           affected_branches: [],
           sdg_delta: {},
-          trace: decision.trace || []
+          trace: decision.trace || [],
+          meta: {
+            latencyMs: Math.max(1, Date.now() - startMs),
+            matchedRule: decision.matchedRule || 'relevance_guardrail',
+            fallbackReason: 'Rejected locally at supply-chain relevance guardrail.'
+          }
         };
         DM.AppState.lastMemoDecision = ignored;
         this.broadcastLocalSnapshot();
@@ -460,6 +467,7 @@
       } else if (exec.type === 'policy' && exec.patch) {
         DM.AppState.updatePolicies(exec.patch);
       }
+      const afterSnap = typeof DM.computeSdgBreakdown === 'function' ? DM.computeSdgBreakdown(DM.AppState) : null;
       const clean = {
         status: 'executed',
         provider: decision.provider || 'Fallback (Rule-based)',
@@ -467,7 +475,26 @@
         action_taken: decision.action_taken,
         affected_branches: decision.affected_branches || [],
         sdg_delta: decision.sdg_delta || {},
-        trace: decision.trace || []
+        trace: decision.trace || [],
+        meta: {
+          latencyMs: Math.max(1, Date.now() - startMs),
+          matchedRule: decision.matchedRule || 'rule_engine',
+          fallbackReason: 'Local telemetry fallback mode; used deterministic rule-based engine.',
+          sdgComparison: beforeSnap && afterSnap
+            ? {
+                before: {
+                  sdg9: Number(beforeSnap.sdg9.scorePct ?? 0),
+                  sdg12: Number(beforeSnap.sdg12.total ?? 0),
+                  sdg13: Number(beforeSnap.sdg13.totalKg ?? 0)
+                },
+                after: {
+                  sdg9: Number(afterSnap.sdg9.scorePct ?? 0),
+                  sdg12: Number(afterSnap.sdg12.total ?? 0),
+                  sdg13: Number(afterSnap.sdg13.totalKg ?? 0)
+                }
+              }
+            : null
+        }
       };
       DM.AppState.lastMemoDecision = clean;
       DM.AppState.recomputeAlerts();

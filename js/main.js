@@ -175,6 +175,15 @@
     if (e.target.id === 'sdgBreakdownModal') UI.closeSdgModal();
   });
 
+  document.getElementById('cp4MemoProviderBadge').addEventListener('click', () => {
+    if (DM.AppState.lastMemoDecision) UI.openCp4Modal('provider');
+  });
+  document.getElementById('closeCp4ModalBtn').addEventListener('click', () => UI.closeCp4Modal());
+  document.getElementById('closeCp4ModalFooterBtn').addEventListener('click', () => UI.closeCp4Modal());
+  document.getElementById('cp4DetailModal').addEventListener('click', (e) => {
+    if (e.target.id === 'cp4DetailModal') UI.closeCp4Modal();
+  });
+
   document.getElementById('formProductType').addEventListener('change', () => {
     UI.populateProductDropdowns('formProductType', 'formProduct');
     UI.renderPreOrderPreview();
@@ -471,6 +480,7 @@
       closeModal();
       closeUpdateModal();
       UI.closeSdgModal();
+      UI.closeCp4Modal();
       UI.closeTrackingDrawer();
       NetworkMap.closeInspector();
       if (NetworkMap.isMaximized) {

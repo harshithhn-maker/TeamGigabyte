@@ -685,7 +685,7 @@
           <div class="space-y-2.5">
             <div class="flex items-center justify-between gap-2">
               <span class="font-semibold text-white">Agentic AI Memo-to-Action</span>
-              <span id="cp4MemoProviderBadge" class="px-2 py-0.5 rounded bg-blue-500/15 border border-blue-500/30 text-[10px] font-mono text-blue-300">Gemini → Groq → Replay</span>
+              <button id="cp4MemoProviderBadge" type="button" title="Inspect active AI provider, latency &amp; fallback trace" class="px-2 py-0.5 rounded bg-blue-500/15 hover:brightness-125 border border-blue-500/30 text-[10px] font-mono text-blue-300 cursor-pointer transition">Gemini → Groq → Replay</button>
             </div>
             <div id="cp4AgentSummary" class="grid grid-cols-3 gap-2">
               <!-- Populated live from AppState using single-source Restock Alerts count -->
@@ -984,6 +984,29 @@
       <div class="px-5 py-3 border-t border-slate-700 bg-slate-900/60 flex items-center justify-between text-[11px] text-slate-400">
         <span>Synced live with SSE telemetry updates</span>
         <button id="closeSdgModalFooterBtn" type="button" class="px-3.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white font-semibold transition">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- CP4 Agent & KPI Drill-Down Modal -->
+  <div id="cp4DetailModal" class="hidden fixed inset-0 z-[1260] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+    <div class="bg-slate-800 border border-slate-700 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+      <div class="px-5 py-4 border-b border-slate-700 flex items-center justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2">
+            <span id="cp4ModalBadge" class="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded border bg-blue-500/20 text-blue-300 border-blue-500/40">CP4</span>
+            <h3 id="cp4ModalTitle" class="text-base font-bold text-white">Operational Details</h3>
+          </div>
+          <p id="cp4ModalSubtitle" class="text-[11px] text-slate-400 mt-0.5">Live SQLite telemetry drill-down</p>
+        </div>
+        <button id="closeCp4ModalBtn" type="button" class="text-slate-400 hover:text-white text-xl leading-none px-1">&times;</button>
+      </div>
+
+      <div id="cp4ModalBody" class="p-5 space-y-3 overflow-y-auto text-xs"></div>
+
+      <div class="px-5 py-3 border-t border-slate-700 bg-slate-900/60 flex items-center justify-between text-[11px] text-slate-400">
+        <span>Synced live with SSE telemetry</span>
+        <button id="closeCp4ModalFooterBtn" type="button" class="px-3.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white font-semibold transition">Close</button>
       </div>
     </div>
   </div>

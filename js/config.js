@@ -1270,6 +1270,7 @@
       return {
         status: 'ignored',
         provider: 'Ignored',
+        matchedRule: 'relevance_guardrail',
         reason: validation.reason,
         thought: 'Input did not match a recognized supply-chain entity or operational instruction.',
         action_taken: 'None (ignored — no state changed).',
@@ -1286,6 +1287,7 @@
       return {
         status: 'executed',
         provider: 'Fallback (Rule-based)',
+        matchedRule: 'policy_priority_speed',
         thought: `Operator memo requests urgent speed prioritization; switching policy priority from "${policies.priority}" to "speed" across NETWORK_EDGES optimization.`,
         action_taken: 'Updated operational policy priority to "speed" and recomputed restock/route plans.',
         affected_branches: Object.keys(nodes),
@@ -1299,6 +1301,7 @@
       return {
         status: 'executed',
         provider: 'Fallback (Rule-based)',
+        matchedRule: 'policy_priority_cost',
         thought: 'Operator memo prioritizes transport cost reduction under budget cap.',
         action_taken: 'Updated operational policy priority to "cost" and refreshed optimal paths.',
         affected_branches: Object.keys(nodes),
@@ -1312,6 +1315,7 @@
       return {
         status: 'executed',
         provider: 'Fallback (Rule-based)',
+        matchedRule: 'policy_priority_carbon',
         thought: 'Operator memo prioritizes carbon minimization under SDG 13 targets.',
         action_taken: 'Updated operational policy priority to "carbon" and prioritized rail/pooled routes.',
         affected_branches: Object.keys(nodes),
@@ -1332,6 +1336,7 @@
           return {
             status: 'executed',
             provider: 'Fallback (Rule-based)',
+            matchedRule: `shipment_route_optimize (${target.id})`,
             thought: `Targeted shipment ${target.id} (${target.status}) has a clearer multi-modal path ${routePlan.pathLabels.join(' → ')} via ${routePlan.modeLabel} saving ${routePlan.deltaCo2Kg} kg CO₂.`,
             action_taken: `Applied optimized route ${routePlan.pathLabels.join(' → ')} on ${target.id} (${routePlan.modeLabel}).`,
             affected_branches: routePlan.path,
@@ -1350,6 +1355,7 @@
         return {
           status: 'executed',
           provider: 'Fallback (Rule-based)',
+          matchedRule: `shipment_delivered_verify (${target.id})`,
           thought: `Shipment ${target.id} is already marked Delivered at ${nodes[target.dest]?.name || target.dest}.`,
           action_taken: `Verified ${target.id} delivery completion; no reroute required.`,
           affected_branches: [target.dest],
@@ -1380,6 +1386,7 @@
         return {
           status: 'executed',
           provider: 'Fallback (Rule-based)',
+          matchedRule: `inventory_rebalance (${chosenAlert.branchId})`,
           thought: `${chosenAlert.branchName} faces run-out on ${chosenAlert.product} (${chosenAlert.daysUntilRunout ?? 0}d left). ${plan.originName} holds ${plan.surplusReams} reams above its own safety buffer.`,
           action_taken: `Dispatched ${chosenAlert.qtyRecommended} ${chosenAlert.product} from ${plan.originName} to ${chosenAlert.branchName} via ${plan.route.pathLabels.join(' → ')} (${plan.route.modeLabel}).`,
           affected_branches: [plan.originId, chosenAlert.branchId],
@@ -1430,6 +1437,7 @@
           return {
             status: 'executed',
             provider: 'Fallback (Rule-based)',
+            matchedRule: `corridor_reroute (${troubled.id})`,
             thought: `Shipment ${troubled.id} (${troubled.carrier}, ${troubled.status}) degrades network resilience; ${routePlan.pathLabels.join(' → ')} via ${routePlan.modeLabel} bypasses corridor penalties.`,
             action_taken: `Applied optimized alternate route ${routePlan.pathLabels.join(' → ')} to ${troubled.id}.`,
             affected_branches: routePlan.path,
@@ -1450,6 +1458,7 @@
         return {
           status: 'executed',
           provider: 'Fallback (Rule-based)',
+          matchedRule: 'compliance_assessment',
           thought: critSup
             ? `Assessed ${critSup.name} (${critSup.trustTier}, ${critSup.reliabilityScore}/100): no unrouted disrupted shipments found.`
             : 'All referenced corridors, branch buffers, and carrier tiers satisfy active policies.yaml thresholds.',
@@ -1467,6 +1476,7 @@
     return {
       status: 'ignored',
       provider: 'Ignored',
+      matchedRule: 'relevance_guardrail',
       reason: DM.MEMO_IGNORE_REASON,
       thought: 'Input lacked a specific shipment ID, branch, supplier, or operational policy instruction.',
       action_taken: 'None (ignored — no state changed).',
