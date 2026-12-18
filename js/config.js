@@ -96,34 +96,6 @@
     }
   };
 
-  DM.computeGeoPosition = function computeGeoPosition(originId, destId, progress) {
-    const n1 = DM.NETWORK_NODES[originId];
-    const n2 = DM.NETWORK_NODES[destId];
-    if (!n1 || !n2) return { lat: 12.9716, lng: 77.5946 };
-    const t = Math.max(0, Math.min(1, progress));
-    return {
-      lat: Number((n1.lat + (n2.lat - n1.lat) * t).toFixed(4)),
-      lng: Number((n1.lng + (n2.lng - n1.lng) * t).toFixed(4))
-    };
-  };
-
-  DM.computeHeading = function computeHeading(originId, destId) {
-    const n1 = DM.NETWORK_NODES[originId];
-    const n2 = DM.NETWORK_NODES[destId];
-    if (!n1 || !n2) return 'N 0°';
-    const dLng = ((n2.lng - n1.lng) * Math.PI) / 180;
-    const lat1 = (n1.lat * Math.PI) / 180;
-    const lat2 = (n2.lat * Math.PI) / 180;
-    const y = Math.sin(dLng) * Math.cos(lat2);
-    const x =
-      Math.cos(lat1) * Math.sin(lat2) -
-      Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
-    const deg = Math.round(((Math.atan2(y, x) * 180) / Math.PI + 360) % 360);
-    const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-    const compass = dirs[Math.round(deg / 45) % 8];
-    return `${compass} ${deg}°`;
-  };
-
   DM.NETWORK_EDGES = [
     ['central', 'mysuru'],
     ['central', 'mangaluru'],
@@ -134,6 +106,294 @@
     ['hubballi', 'kalaburagi'],
     ['mysuru', 'hubballi']
   ];
+
+  // Realistic Karnataka highway/rail corridor waypoints [lat, lng] between adjacent branch nodes
+  DM.CORRIDOR_WAYPOINTS = {
+    'central|mysuru': [
+      [12.9716, 77.5946], // Bengaluru WH
+      [12.7988, 77.3820], // Bidadi
+      [12.7209, 77.2799], // Ramanagara
+      [12.6518, 77.2067], // Channapatna
+      [12.5842, 77.0439], // Maddur
+      [12.5218, 76.8951], // Mandya
+      [12.4237, 76.6829], // Srirangapatna
+      [12.2958, 76.6394]  // Mysuru
+    ],
+    'central|mangaluru': [
+      [12.9716, 77.5946], // Bengaluru WH
+      [13.0996, 77.3936], // Nelamangala
+      [13.0258, 77.0256], // Kunigal
+      [12.9056, 76.3894], // Channarayapatna
+      [13.0072, 76.0962], // Hassan
+      [12.9442, 75.7866], // Sakleshpur
+      [12.8390, 75.2528], // Uppinangady
+      [12.8794, 75.0419], // BC Road
+      [12.9141, 74.8560]  // Mangaluru
+    ],
+    'central|hubballi': [
+      [12.9716, 77.5946], // Bengaluru WH
+      [13.0996, 77.3936], // Nelamangala
+      [13.3392, 77.1140], // Tumakuru
+      [13.7412, 76.9041], // Sira
+      [13.9438, 76.6161], // Hiriyur
+      [14.2251, 76.3980], // Chitradurga
+      [14.4644, 75.9218], // Davanagere
+      [14.6199, 75.6227], // Ranebennur
+      [14.7951, 75.3991], // Haveri
+      [15.3647, 75.1240]  // Hubballi
+    ],
+    'central|kalaburagi': [
+      [12.9716, 77.5946], // Bengaluru WH
+      [13.2465, 77.7112], // Devanahalli
+      [13.4355, 77.7315], // Chikkaballapur
+      [13.7848, 77.7953], // Bagepalli
+      [14.6819, 77.6006], // Anantapur
+      [15.1180, 77.6416], // Gooty
+      [15.6281, 77.2750], // Adoni
+      [16.2076, 77.3463], // Raichur
+      [16.7700, 77.1376], // Yadgir
+      [17.1333, 76.9333], // Shahabad
+      [17.3297, 76.8343]  // Kalaburagi
+    ],
+    'mysuru|mangaluru': [
+      [12.2958, 76.6394], // Mysuru
+      [12.3075, 76.2896], // Hunsur
+      [12.4596, 75.9598], // Kushalnagar
+      [12.4244, 75.7382], // Madikeri
+      [12.5612, 75.3886], // Sullia
+      [12.7652, 75.2023], // Puttur
+      [12.8794, 75.0419], // BC Road
+      [12.9141, 74.8560]  // Mangaluru
+    ],
+    'mangaluru|hubballi': [
+      [12.9141, 74.8560], // Mangaluru
+      [13.3409, 74.7421], // Udupi
+      [13.6213, 74.6914], // Kundapura
+      [13.9985, 74.5446], // Bhatkal
+      [14.4285, 74.4189], // Kumta
+      [14.6634, 74.3037], // Ankola
+      [14.9628, 74.7124], // Yellapur
+      [15.1829, 74.9718], // Kalghatgi
+      [15.3647, 75.1240]  // Hubballi
+    ],
+    'hubballi|kalaburagi': [
+      [15.3647, 75.1240], // Hubballi
+      [15.5579, 75.3578], // Navalgund
+      [15.7226, 75.3863], // Nargund
+      [16.1691, 75.6615], // Bagalkote
+      [16.8302, 75.7100], // Vijayapura
+      [16.9154, 76.2356], // Sindagi
+      [17.0185, 76.7689], // Jewargi
+      [17.3297, 76.8343]  // Kalaburagi
+    ],
+    'mysuru|hubballi': [
+      [12.2958, 76.6394], // Mysuru
+      [12.6606, 76.4894], // KR Pet
+      [12.9056, 76.3894], // Channarayapatna
+      [13.3144, 76.2564], // Arsikere
+      [13.7976, 76.2869], // Hosadurga
+      [14.2251, 76.3980], // Chitradurga
+      [14.4644, 75.9218], // Davanagere
+      [14.7951, 75.3991], // Haveri
+      [15.3647, 75.1240]  // Hubballi
+    ]
+  };
+
+  function bearingStringBetween(lat1Deg, lng1Deg, lat2Deg, lng2Deg) {
+    const dLng = ((lng2Deg - lng1Deg) * Math.PI) / 180;
+    const lat1 = (lat1Deg * Math.PI) / 180;
+    const lat2 = (lat2Deg * Math.PI) / 180;
+    const y = Math.sin(dLng) * Math.cos(lat2);
+    const x =
+      Math.cos(lat1) * Math.sin(lat2) -
+      Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+    const deg = Math.round(((Math.atan2(y, x) * 180) / Math.PI + 360) % 360);
+    const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+    const compass = dirs[Math.round(deg / 45) % 8];
+    return `${compass} ${deg}°`;
+  }
+
+  DM.getEdgeWaypoints = function getEdgeWaypoints(a, b) {
+    const fwd = DM.CORRIDOR_WAYPOINTS[`${a}|${b}`];
+    if (fwd) return fwd.map((pt) => [pt[0], pt[1]]);
+    const rev = DM.CORRIDOR_WAYPOINTS[`${b}|${a}`];
+    if (rev) return [...rev].reverse().map((pt) => [pt[0], pt[1]]);
+    const n1 = DM.NETWORK_NODES[a];
+    const n2 = DM.NETWORK_NODES[b];
+    if (n1 && n2) return [[n1.lat, n1.lng], [n2.lat, n2.lng]];
+    return [];
+  };
+
+  function resolveRouteHops(originId, destId, alternatePath = null) {
+    if (Array.isArray(alternatePath) && alternatePath.length >= 2) return alternatePath;
+    if (originId === destId) return [originId];
+    const hasDirect = Boolean(
+      DM.CORRIDOR_WAYPOINTS[`${originId}|${destId}`] || DM.CORRIDOR_WAYPOINTS[`${destId}|${originId}`]
+    );
+    if (hasDirect) return [originId, destId];
+
+    const adj = {};
+    for (const [u, v] of DM.NETWORK_EDGES) {
+      (adj[u] = adj[u] || []).push(v);
+      (adj[v] = adj[v] || []).push(u);
+    }
+    const queue = [[originId]];
+    const seen = new Set([originId]);
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      const tail = cur[cur.length - 1];
+      if (tail === destId) return cur;
+      for (const nxt of adj[tail] || []) {
+        if (!seen.has(nxt)) {
+          seen.add(nxt);
+          queue.push([...cur, nxt]);
+        }
+      }
+    }
+    return [originId, destId];
+  }
+
+  DM.getRouteWaypoints = function getRouteWaypoints(originId, destId, alternatePath = null) {
+    const hops = resolveRouteHops(originId, destId, alternatePath);
+    if (hops.length < 2) {
+      const n = DM.NETWORK_NODES[originId];
+      return n ? [[n.lat, n.lng]] : [];
+    }
+
+    const combined = [];
+    for (let i = 0; i < hops.length - 1; i += 1) {
+      const seg = DM.getEdgeWaypoints(hops[i], hops[i + 1]);
+      for (let j = 0; j < seg.length; j += 1) {
+        if (i > 0 && j === 0 && combined.length > 0) continue;
+        combined.push(seg[j]);
+      }
+    }
+    return combined;
+  };
+
+  DM.splitRouteWaypoints = function splitRouteWaypoints(points, progress = 0) {
+    if (!Array.isArray(points) || points.length === 0) {
+      return { position: [12.9716, 77.5946], heading: 'N 0°', covered: [], remaining: [] };
+    }
+    if (points.length === 1) {
+      return {
+        position: [points[0][0], points[0][1]],
+        heading: 'N 0°',
+        covered: [[points[0][0], points[0][1]]],
+        remaining: [[points[0][0], points[0][1]]]
+      };
+    }
+
+    const t = Math.max(0, Math.min(1, Number(progress) || 0));
+    const segLens = [];
+    let totalLen = 0;
+    for (let i = 0; i < points.length - 1; i += 1) {
+      const dLat = points[i + 1][0] - points[i][0];
+      const dLng = points[i + 1][1] - points[i][1];
+      const len = Math.hypot(dLat, dLng);
+      segLens.push(len);
+      totalLen += len;
+    }
+
+    if (totalLen <= 0) {
+      const p0 = [points[0][0], points[0][1]];
+      return { position: p0, heading: 'N 0°', covered: [p0], remaining: [p0] };
+    }
+
+    const targetDist = totalLen * t;
+    let acc = 0;
+    for (let i = 0; i < segLens.length; i += 1) {
+      const len = segLens[i];
+      if (acc + len >= targetDist || i === segLens.length - 1) {
+        const localT = len > 0 ? Math.max(0, Math.min(1, (targetDist - acc) / len)) : 0;
+        const pA = points[i];
+        const pB = points[i + 1];
+        const pos = [
+          Number((pA[0] + (pB[0] - pA[0]) * localT).toFixed(4)),
+          Number((pA[1] + (pB[1] - pA[1]) * localT).toFixed(4))
+        ];
+        const covered = points.slice(0, i + 1).map((p) => [p[0], p[1]]);
+        covered.push(pos);
+        const remaining = [pos, ...points.slice(i + 1).map((p) => [p[0], p[1]])];
+        return {
+          position: pos,
+          heading: bearingStringBetween(pA[0], pA[1], pB[0], pB[1]),
+          covered,
+          remaining
+        };
+      }
+      acc += len;
+    }
+    const last = [points[points.length - 1][0], points[points.length - 1][1]];
+    return { position: last, heading: 'N 0°', covered: points, remaining: [last] };
+  };
+
+  DM.projectEdgePointsToSvg = function projectEdgePointsToSvg(a, b, nodes = DM.NETWORK_NODES) {
+    const n1 = nodes[a];
+    const n2 = nodes[b];
+    if (!n1 || !n2) return [];
+    const geoPts = DM.getEdgeWaypoints(a, b);
+    if (geoPts.length <= 2) return [[n1.x, n1.y], [n2.x, n2.y]];
+
+    const gx1 = n1.lng;
+    const gy1 = n1.lat;
+    const gx2 = n2.lng;
+    const gy2 = n2.lat;
+    const gdx = gx2 - gx1;
+    const gdy = gy2 - gy1;
+    const gLenSq = gdx * gdx + gdy * gdy;
+    if (gLenSq <= 0) return [[n1.x, n1.y], [n2.x, n2.y]];
+
+    const sdx = n2.x - n1.x;
+    const sdy = n2.y - n1.y;
+    return geoPts.map((pt, idx) => {
+      if (idx === 0) return [n1.x, n1.y];
+      if (idx === geoPts.length - 1) return [n2.x, n2.y];
+      const wx = pt[1] - gx1;
+      const wy = pt[0] - gy1;
+      const u = (wx * gdx + wy * gdy) / gLenSq;
+      const v = (gdx * wy - gdy * wx) / gLenSq;
+      return [
+        Number((n1.x + u * sdx + v * sdy).toFixed(1)),
+        Number((n1.y + u * sdy - v * sdx).toFixed(1))
+      ];
+    });
+  };
+
+  DM.getRouteSvgPoints = function getRouteSvgPoints(originId, destId, alternatePath = null, nodes = DM.NETWORK_NODES) {
+    const hops = resolveRouteHops(originId, destId, alternatePath);
+    if (hops.length < 2) {
+      const n = nodes[originId];
+      return n ? [[n.x, n.y]] : [];
+    }
+    const pts = [];
+    for (let i = 0; i < hops.length - 1; i += 1) {
+      const seg = DM.projectEdgePointsToSvg(hops[i], hops[i + 1], nodes);
+      for (let j = 0; j < seg.length; j += 1) {
+        if (i > 0 && j === 0 && pts.length > 0) continue;
+        pts.push(seg[j]);
+      }
+    }
+    return pts;
+  };
+
+  DM.computeGeoPosition = function computeGeoPosition(originId, destId, progress, alternatePath = null) {
+    const waypoints = DM.getRouteWaypoints(originId, destId, alternatePath);
+    if (!waypoints.length) return { lat: 12.9716, lng: 77.5946 };
+    const split = DM.splitRouteWaypoints(waypoints, progress);
+    return { lat: split.position[0], lng: split.position[1] };
+  };
+
+  DM.computeHeading = function computeHeading(originId, destId, progress = 0, alternatePath = null) {
+    const waypoints = DM.getRouteWaypoints(originId, destId, alternatePath);
+    if (waypoints.length >= 2) {
+      return DM.splitRouteWaypoints(waypoints, progress).heading;
+    }
+    const n1 = DM.NETWORK_NODES[originId];
+    const n2 = DM.NETWORK_NODES[destId];
+    if (!n1 || !n2) return 'N 0°';
+    return bearingStringBetween(n1.lat, n1.lng, n2.lat, n2.lng);
+  };
 
   DM.TRANSPORT_MODES = {
     air: {
@@ -433,7 +693,7 @@
   };
 
   function enrichInitialShipment(s) {
-    const geo = DM.computeGeoPosition(s.origin, s.dest, s.progress);
+    const geo = DM.computeGeoPosition(s.origin, s.dest, s.progress, s.alternatePath);
     const now = Date.now();
     const isMissing = s.status === 'Missing Anomaly';
     const isDone = s.status === 'Delivered';

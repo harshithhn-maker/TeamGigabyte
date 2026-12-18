@@ -1650,13 +1650,17 @@ function initDatabase(dbPath, seedConfig) {
       const mode = seedConfig.TRANSPORT_MODES[routePlan.modeId] || seedConfig.TRANSPORT_MODES.medium_truck;
       const etaLabel = routePlan.etaMins >= 60 ? `${Math.floor(routePlan.etaMins / 60)}h ${routePlan.etaMins % 60}m (opt)` : `${routePlan.etaMins}m (opt)`;
       const co2Gain = Math.max(0, Number(routePlan.deltaCo2Kg || 0));
+      const progFrac = Math.max(0, Math.min(1, Number(s.progress_pct || 0) / 100));
+      const nextGeo = seedConfig.computeGeoPosition(s.origin_id, s.dest_id, progFrac, routePlan.path);
+      const nextHeading = seedConfig.computeHeading(s.origin_id, s.dest_id, progFrac, routePlan.path);
 
       db.prepare(`
         UPDATE shipments SET
           mode_id = ?, alternate_path = ?, status = 'Rerouted', eta = ?, speed_kmh = ?,
+          lat = ?, lng = ?, heading = ?,
           silent_drop = 0, last_heartbeat = ?, heartbeat_lost = 0, last_update = ?
         WHERE shipment_id = ?
-      `).run(routePlan.modeId, JSON.stringify(routePlan.path), etaLabel, mode.speedKmh, now, nowStr, shipmentId);
+      `).run(routePlan.modeId, JSON.stringify(routePlan.path), etaLabel, mode.speedKmh, nextGeo.lat, nextGeo.lng, nextHeading, now, nowStr, shipmentId);
 
       if (s.status !== 'Rerouted' && co2Gain > 0) {
         const metaCo2 = db.prepare("SELECT value FROM app_meta WHERE key = 'co2SavedKg'").get();

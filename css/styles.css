@@ -261,3 +261,36 @@ body {
 .restock-table-scroll tbody td {
   padding: 8px 12px;
 }
+
+/* Instant zero-delay hover tooltip for shipment anomalies */
+.dm-anomaly-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.dm-anomaly-tip {
+  position: absolute;
+  right: calc(100% + 8px);
+  top: 50%;
+  transform: translateY(-50%);
+  width: 225px;
+  background: #0f172a;
+  border: 1px solid #475569;
+  border-radius: 8px;
+  padding: 7px 9px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.08s ease;
+  z-index: 50;
+  white-space: normal;
+  text-align: left;
+}
+
+.dm-anomaly-wrap:hover .dm-anomaly-tip,
+.dm-anomaly-wrap:focus-within .dm-anomaly-tip {
+  opacity: 1;
+  visibility: visible;
+}

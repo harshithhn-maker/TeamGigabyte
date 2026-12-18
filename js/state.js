@@ -247,6 +247,10 @@
       s.modeId = routePlan.modeId;
       s.modeLabel = routePlan.modeLabel;
       s.alternatePath = routePlan.path;
+      const geo = DM.computeGeoPosition(s.origin, s.dest, s.progress, s.alternatePath);
+      s.lat = geo.lat;
+      s.lng = geo.lng;
+      s.heading = DM.computeHeading(s.origin, s.dest, s.progress, s.alternatePath);
       s.status = 'Rerouted';
       s.eta = routePlan.etaMins >= 60 ? `${Math.floor(routePlan.etaMins / 60)}h ${routePlan.etaMins % 60}m (opt)` : `${routePlan.etaMins}m (opt)`;
       s.speedKmh = (DM.TRANSPORT_MODES[routePlan.modeId] || DM.TRANSPORT_MODES.medium_truck).speedKmh;
@@ -596,6 +600,10 @@
           s.modeId = routePlan.modeId;
           s.modeLabel = routePlan.modeLabel;
           s.alternatePath = routePlan.path;
+          const geo = DM.computeGeoPosition(s.origin, s.dest, s.progress, s.alternatePath);
+          s.lat = geo.lat;
+          s.lng = geo.lng;
+          s.heading = DM.computeHeading(s.origin, s.dest, s.progress, s.alternatePath);
           s.speedKmh = (DM.TRANSPORT_MODES[routePlan.modeId] || DM.TRANSPORT_MODES.medium_truck).speedKmh;
           s.eta = routePlan.etaMins >= 60 ? `${Math.floor(routePlan.etaMins / 60)}h ${routePlan.etaMins % 60}m (opt)` : `${routePlan.etaMins}m (opt)`;
         } else {
@@ -674,6 +682,10 @@
           s.modeId = routePlan.modeId;
           s.modeLabel = routePlan.modeLabel;
           s.alternatePath = routePlan.path;
+          const geo = DM.computeGeoPosition(s.origin, s.dest, s.progress, s.alternatePath);
+          s.lat = geo.lat;
+          s.lng = geo.lng;
+          s.heading = DM.computeHeading(s.origin, s.dest, s.progress, s.alternatePath);
           s.speedKmh = (DM.TRANSPORT_MODES[routePlan.modeId] || DM.TRANSPORT_MODES.medium_truck).speedKmh;
           s.eta = routePlan.etaMins >= 60 ? `${Math.floor(routePlan.etaMins / 60)}h ${routePlan.etaMins % 60}m (opt)` : `${routePlan.etaMins}m (opt)`;
         } else {
@@ -851,10 +863,10 @@
           });
         } else {
           s.progress = Math.min(1.0, s.progress + step);
-          const geo = DM.computeGeoPosition(s.origin, s.dest, s.progress);
+          const geo = DM.computeGeoPosition(s.origin, s.dest, s.progress, s.alternatePath);
           s.lat = geo.lat;
           s.lng = geo.lng;
-          s.heading = DM.computeHeading(s.origin, s.dest);
+          s.heading = DM.computeHeading(s.origin, s.dest, s.progress, s.alternatePath);
           s.lastHeartbeat = now;
           s.lastUpdate = DM.formatTime(new Date(now));
 
