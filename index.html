@@ -25,7 +25,7 @@
         <div>
           <div class="flex items-center gap-2 flex-wrap">
             <h1 class="text-base sm:text-lg font-bold tracking-tight text-white">Dunder Mifflin Command Center</h1>
-            <span class="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded-full bg-blue-500/15 text-blue-400 border border-blue-500/30">PATH 4 · CP3</span>
+            <span id="headerCpBadge" class="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded-full bg-blue-500/15 text-blue-400 border border-blue-500/30">PATH 4 · CP3</span>
           </div>
           <p class="text-xs text-slate-400">Real-Time Shipment Visibility, Restock Planner &amp; Supplier Scorecard</p>
         </div>
@@ -94,6 +94,20 @@
       </div>
     </div>
   </header>
+
+  <!-- Checkpoint View Switcher Bar -->
+  <nav id="checkpointTabBar" aria-label="Checkpoint View Switcher" class="bg-slate-900/90 border-b border-slate-800 px-4 sm:px-6 py-2">
+    <div class="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2">
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button data-cp-tab="all" type="button" aria-pressed="true" class="cp-tab-btn px-3 py-1 rounded-lg bg-blue-600 border border-blue-500 text-white text-xs font-semibold transition">All Views</button>
+        <button data-cp-tab="cp1" type="button" aria-pressed="false" class="cp-tab-btn px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-medium transition">CP1 · Shipment Tracker</button>
+        <button data-cp-tab="cp2" type="button" aria-pressed="false" class="cp-tab-btn px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-medium transition">CP2 · Inventory &amp; Restock</button>
+        <button data-cp-tab="cp3" type="button" aria-pressed="false" class="cp-tab-btn px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-medium transition">CP3 · Supplier Scorecard</button>
+        <button data-cp-tab="cp4" type="button" aria-pressed="false" class="cp-tab-btn px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-medium transition">CP4 · Agent &amp; Policies</button>
+      </div>
+      <span class="text-[11px] text-slate-400">Filter by hackathon checkpoint without interrupting live SSE sync</span>
+    </div>
+  </nav>
 
   <!-- Backdrop for Maximized Minimap Overlay -->
   <div id="mapBackdrop" class="map-backdrop hidden"></div>
@@ -181,7 +195,7 @@
     </section>
 
     <!-- Row 1: KPI Summary Cards -->
-    <section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
+    <section data-checkpoint="cp1" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
       <!-- Total Active -->
       <div class="kpi-card bg-slate-800 border border-slate-700 rounded-xl p-4">
         <div class="flex items-center justify-between">
@@ -244,7 +258,7 @@
     </section>
 
     <!-- Row 2: Interactive Network Map + Live Event Log -->
-    <section class="grid grid-cols-1 xl:grid-cols-3 gap-4 sm:gap-5 items-start">
+    <section data-checkpoint="cp1" class="grid grid-cols-1 xl:grid-cols-3 gap-4 sm:gap-5 items-start">
       <!-- Live Map Container (2 columns) -->
       <div id="mapPanelCard" class="xl:col-span-2 bg-slate-800 border border-slate-700 rounded-xl overflow-hidden flex flex-col">
         <div class="px-4 py-3 border-b border-slate-700 flex flex-wrap items-center justify-between gap-2">
@@ -321,7 +335,7 @@
     </section>
 
     <!-- Row 3: Real-Time Shipment Table & Controls -->
-    <section class="bg-slate-800 border border-slate-700 rounded-xl overflow-hidden">
+    <section data-checkpoint="cp1" class="bg-slate-800 border border-slate-700 rounded-xl overflow-hidden">
       <div class="px-4 py-3 border-b border-slate-700 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
         <div>
           <div class="flex items-center gap-2 flex-wrap">
@@ -369,7 +383,7 @@
     </section>
 
     <!-- Row 4: Restock Planner (Auto-Discovered from Shipment Destinations) -->
-    <section class="bg-slate-800 border border-slate-700 rounded-xl p-4 space-y-4">
+    <section data-checkpoint="cp2" class="bg-slate-800 border border-slate-700 rounded-xl p-4 space-y-4">
       <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div>
           <h2 class="text-sm font-semibold text-white">Restock &amp; Usage Planner</h2>
@@ -484,7 +498,7 @@
     </section>
 
     <!-- Row 3B: Supplier Performance & Reliability Scorecard (CP3) -->
-    <section id="supplierScorecardSection" class="bg-slate-800 border border-slate-700 rounded-xl p-4 space-y-4">
+    <section id="supplierScorecardSection" data-checkpoint="cp3" class="bg-slate-800 border border-slate-700 rounded-xl p-4 space-y-4">
       <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2">
         <div>
           <div class="flex items-center gap-2 flex-wrap">
@@ -525,7 +539,7 @@
     </section>
 
     <!-- Row 4: Branch Inventory Quick-View & SDG 9/12/13 Impact Strip -->
-    <section class="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-5 pb-6">
+    <section data-checkpoint="cp2" class="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-5">
       <!-- Branch Inventory Quick-View -->
       <div class="lg:col-span-2 bg-slate-800 border border-slate-700 rounded-xl p-4">
         <div class="flex items-center justify-between mb-3">
@@ -569,6 +583,60 @@
             <div id="sdg13Val" class="text-lg font-bold font-mono tabular-nums text-green-400 mt-0.5">312 kg</div>
             <div class="text-[10px] text-slate-400 leading-tight mt-0.5">CO₂ Saved</div>
           </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Row 5: CP4 Agentic AI & Policy Engine -->
+    <section id="cp4AgentSection" data-checkpoint="cp4" class="bg-slate-800 border border-slate-700 rounded-xl p-4 space-y-4 pb-5">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2">
+        <div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <h2 class="text-sm font-semibold text-white">Agentic AI &amp; Policy Governance</h2>
+            <span class="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded bg-purple-500/20 text-purple-300 border border-purple-500/30">CP4 · Policy Loop</span>
+          </div>
+          <p class="text-[11px] text-slate-400">Constraint toggles (<span class="font-mono text-slate-300">policies.yaml</span>) and Memo-to-Action triage console ready for Checkpoint 4 automation.</p>
+        </div>
+        <span class="text-[10px] font-mono px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-purple-300 self-start">Standby · Checkpoint 4</span>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+        <div class="bg-slate-900 border border-slate-700 rounded-lg p-3 space-y-2.5">
+          <div class="font-semibold text-white">Operational Constraint Policies (<span class="font-mono text-slate-300">policies.yaml</span>)</div>
+          <label class="flex items-center justify-between gap-2 bg-slate-800/70 border border-slate-700 rounded px-3 py-2 cursor-pointer">
+            <div>
+              <div class="font-medium text-slate-200">Heartbeat Watchdog Auto-Flag (&gt;12s)</div>
+              <div class="text-[11px] text-slate-400">Trigger Missing Anomaly when telemetry drops</div>
+            </div>
+            <input id="cp4PolicyWatchdog" type="checkbox" checked class="accent-blue-500 w-4 h-4" />
+          </label>
+          <label class="flex items-center justify-between gap-2 bg-slate-800/70 border border-slate-700 rounded px-3 py-2 cursor-pointer">
+            <div>
+              <div class="font-medium text-slate-200">Prefer Same-Corridor Trip Pooling</div>
+              <div class="text-[11px] text-slate-400">Split CO₂e when spare truck/rail capacity exists</div>
+            </div>
+            <input id="cp4PolicyPool" type="checkbox" checked class="accent-purple-500 w-4 h-4" />
+          </label>
+          <label class="flex items-center justify-between gap-2 bg-slate-800/70 border border-slate-700 rounded px-3 py-2 cursor-pointer">
+            <div>
+              <div class="font-medium text-slate-200">Critical Risk Carrier Reroute Guardrail (&lt;60)</div>
+              <div class="text-[11px] text-slate-400">Recommend highest-scoring Trusted backup vendor</div>
+            </div>
+            <input id="cp4PolicyBackupVendor" type="checkbox" checked class="accent-green-500 w-4 h-4" />
+          </label>
+        </div>
+
+        <div class="bg-slate-900 border border-slate-700 rounded-lg p-3 flex flex-col justify-between space-y-3">
+          <div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-semibold text-white">Agentic AI Memo-to-Action Console</span>
+              <span class="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-slate-300">CP4 Placeholder</span>
+            </div>
+            <p class="text-[11px] text-slate-400 mt-1">Monitors live SSE state for delayed/missing shipments, low-stock SKUs, and Critical Risk carriers to propose constraint-checked actions once CP4 LLM/policy hooks are enabled.</p>
+          </div>
+          <div id="cp4AgentSummary" class="grid grid-cols-3 gap-2">
+            <!-- Populated live from AppState -->
+          </div>
         </div>
       </div>
     </section>
