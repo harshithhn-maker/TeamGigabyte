@@ -675,6 +675,10 @@
       }
     },
 
+    invalidateSize() {
+      scheduleInvalidateSize();
+    },
+
     renderDispatchPreview(originId, destId) {
       const container = document.getElementById('dispatchPreviewMap');
       if (!container) return;

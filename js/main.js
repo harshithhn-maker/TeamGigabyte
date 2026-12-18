@@ -105,6 +105,14 @@
     UI.selectBranch(null);
   });
 
+  // Checkpoint View Switcher Bindings
+  document.querySelectorAll('#checkpointTabBar [data-cp-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      UI.setCheckpointView(btn.dataset.cpTab || 'all');
+    });
+  });
+  UI.setCheckpointView('all');
+
   // SDG Breakdown Modal Bindings
   document.getElementById('sdg9Card').addEventListener('click', () => UI.openSdgModal('sdg9'));
   document.getElementById('sdg12Card').addEventListener('click', () => UI.openSdgModal('sdg12'));

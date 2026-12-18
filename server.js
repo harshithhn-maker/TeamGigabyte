@@ -16,9 +16,26 @@ const MIME_TYPES = {
   '.png': 'image/png'
 };
 
+function resolveDatabasePath(customPath) {
+  if (customPath) return customPath;
+  if (process.env.VERCEL) {
+    const tmpDbPath = path.join('/tmp', 'shipments.db');
+    const bundledDbPath = path.join(ROOT_DIR, 'shipments.db');
+    if (!fs.existsSync(tmpDbPath) && fs.existsSync(bundledDbPath)) {
+      try {
+        fs.copyFileSync(bundledDbPath, tmpDbPath);
+      } catch {
+        // Ignore copy failure; initDatabase creates a fresh DB in /tmp
+      }
+    }
+    return tmpDbPath;
+  }
+  return path.join(ROOT_DIR, 'shipments.db');
+}
+
 function createTelemetryServer(options = {}) {
   const tickIntervalMs = options.tickIntervalMs || 3000;
-  const dbPath = options.dbPath || path.join(ROOT_DIR, 'shipments.db');
+  const dbPath = resolveDatabasePath(options.dbPath);
   const DM = globalThis.DM;
   const AppState = DM.AppState;
 
@@ -460,14 +477,22 @@ function createTelemetryServer(options = {}) {
 
   const tickHandle = setInterval(() => {
     if (!AppState.isSimRunning) return;
-    const events = AppState.stepSimulation(Date.now());
-    events.forEach((ev) => AppState.addLog(ev.message, ev.type));
-    dbLayer.applySimulationEventsTx(AppState, events);
-    const alertEvent = events.find((e) => e.type === 'missing');
-    const toast = alertEvent
-      ? { title: 'Watchdog Alert!', message: `${alertEvent.id} missed GPS heartbeat.`, type: 'missing' }
-      : null;
-    broadcastSse('tick', { snapshot: AppState.getSnapshot(), toast });
+    try {
+      const events = AppState.stepSimulation(Date.now());
+      events.forEach((ev) => AppState.addLog(ev.message, ev.type));
+      dbLayer.applySimulationEventsTx(AppState, events);
+      const alertEvent = events.find((e) => e.type === 'missing');
+      const toast = alertEvent
+        ? { title: 'Watchdog Alert!', message: `${alertEvent.id} missed GPS heartbeat.`, type: 'missing' }
+        : null;
+      broadcastSse('tick', { snapshot: AppState.getSnapshot(), toast });
+    } catch {
+      try {
+        dbLayer.loadIntoAppState(AppState);
+      } catch {
+        // Ignore recovery failure on closed DB
+      }
+    }
   }, tickIntervalMs);
 
   const keepAliveHandle = setInterval(() => {
@@ -477,6 +502,11 @@ function createTelemetryServer(options = {}) {
       }
     }
   }, 15000);
+
+  if (process.env.VERCEL) {
+    if (typeof tickHandle.unref === 'function') tickHandle.unref();
+    if (typeof keepAliveHandle.unref === 'function') keepAliveHandle.unref();
+  }
 
   server.on('close', () => {
     clearInterval(tickHandle);
@@ -499,7 +529,16 @@ function createTelemetryServer(options = {}) {
   return server;
 }
 
-if (require.main === module) {
+let vercelServer = null;
+
+function requestHandler(req, res) {
+  if (!vercelServer) {
+    vercelServer = createTelemetryServer();
+  }
+  return vercelServer.emit('request', req, res);
+}
+
+if (!process.env.VERCEL && require.main === module) {
   const port = Number(process.env.PORT || 3000);
   const server = createTelemetryServer();
   server.listen(port, () => {
@@ -507,4 +546,6 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createTelemetryServer };
+requestHandler.createTelemetryServer = createTelemetryServer;
+requestHandler.resolveDatabasePath = resolveDatabasePath;
+module.exports = requestHandler;

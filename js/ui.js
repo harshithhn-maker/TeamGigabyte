@@ -1201,6 +1201,72 @@
       this.populateUpdateModalOptions();
       this.renderTrackingDrawer();
       this.renderSdgModal();
+      this.renderCp4Preview();
+    },
+
+    activeCheckpointView: 'all',
+
+    setCheckpointView(view = 'all') {
+      const normalized = ['all', 'cp1', 'cp2', 'cp3', 'cp4'].includes(view) ? view : 'all';
+      this.activeCheckpointView = normalized;
+
+      document.querySelectorAll('#checkpointTabBar [data-cp-tab]').forEach((btn) => {
+        const isActive = btn.dataset.cpTab === normalized;
+        btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+        btn.className = isActive
+          ? 'cp-tab-btn px-3 py-1 rounded-lg bg-blue-600 border border-blue-500 text-white text-xs font-semibold transition'
+          : 'cp-tab-btn px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-medium transition';
+      });
+
+      document.querySelectorAll('main [data-checkpoint]').forEach((sec) => {
+        const visible = normalized === 'all' || sec.dataset.checkpoint === normalized;
+        sec.classList.toggle('hidden', !visible);
+      });
+
+      const badgeEl = document.getElementById('headerCpBadge');
+      if (badgeEl) {
+        const labels = {
+          all: 'PATH 4 · CP3',
+          cp1: 'PATH 4 · CP1',
+          cp2: 'PATH 4 · CP2',
+          cp3: 'PATH 4 · CP3',
+          cp4: 'PATH 4 · CP4'
+        };
+        badgeEl.textContent = labels[normalized] || 'PATH 4 · CP3';
+      }
+
+      if ((normalized === 'all' || normalized === 'cp1') && DM.Map && typeof DM.Map.invalidateSize === 'function') {
+        DM.Map.invalidateSize();
+      }
+    },
+
+    renderCp4Preview() {
+      const el = document.getElementById('cp4AgentSummary');
+      if (!el) return;
+      const anomalies = (DM.AppState.shipments || []).filter(
+        (s) => s.status === 'Missing Anomaly' || s.status === 'Delayed'
+      ).length;
+      const urgentSkus = (DM.AppState.restockItems || []).filter(
+        (r) => Boolean(r.speedUpShipmentId) || Number(r.suggestedOrderQty || 0) > 0
+      ).length;
+      const criticalSuppliers = (DM.AppState.suppliers || []).filter(
+        (sup) => sup.trustTier === 'Critical Risk'
+      ).length;
+
+      el.innerHTML = `
+        <div class="bg-slate-800/80 border border-slate-700 rounded-lg p-2.5 text-center">
+          <div class="text-[10px] text-slate-400">Shipments Flagged</div>
+          <div class="text-base font-bold font-mono tabular-nums ${anomalies > 0 ? 'text-red-400' : 'text-green-400'} mt-0.5">${anomalies}</div>
+        </div>
+        <div class="bg-slate-800/80 border border-slate-700 rounded-lg p-2.5 text-center">
+          <div class="text-[10px] text-slate-400">Restock Alerts</div>
+          <div class="text-base font-bold font-mono tabular-nums ${urgentSkus > 0 ? 'text-amber-300' : 'text-green-400'} mt-0.5">${urgentSkus}</div>
+        </div>
+        <div class="bg-slate-800/80 border border-slate-700 rounded-lg p-2.5 text-center">
+          <div class="text-[10px] text-slate-400">Critical Vendors</div>
+          <div class="text-base font-bold font-mono tabular-nums ${criticalSuppliers > 0 ? 'text-red-400' : 'text-green-400'} mt-0.5">${criticalSuppliers}</div>
+        </div>
+      `;
     }
   };
 })(window);
