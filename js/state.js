@@ -100,15 +100,31 @@
 
     let recommendation = 'Healthy';
     let speedUpShipmentId = null;
+    let speedUpShipmentEta = null;
     if (avgDaily > 0) {
-      if (daysUntilRunout <= deliveryDays && incomingQty > 0) {
-        recommendation = `Speed up incoming shipment (${incomingShipments[0].id})`;
-        speedUpShipmentId = incomingShipments[0].id;
+      const leadShip = incomingShipments[0];
+      if (leadShip && (daysUntilRunout <= deliveryDays || daysUntilRunout <= deliveryDays + safetyDays)) {
+        speedUpShipmentId = leadShip.id;
+        const etaDate = leadShip.expectedDelivery || '';
+        let deltaTag = '';
+        if (etaDate && runOutDate !== 'No usage logged') {
+          const diffDays = Math.round((new Date(etaDate).getTime() - new Date(runOutDate).getTime()) / 86400000);
+          if (diffDays > 0) {
+            deltaTag = `(+${diffDays}d late)`;
+          } else if (leadShip.status === 'Delayed') {
+            deltaTag = `(Delayed ${leadShip.eta || ''})`.trim();
+          } else if (leadShip.status === 'Missing Anomaly') {
+            deltaTag = '(GPS Lost)';
+          } else if (leadShip.eta) {
+            deltaTag = `(${leadShip.eta})`;
+          }
+        } else if (leadShip.eta) {
+          deltaTag = `(${leadShip.eta})`;
+        }
+        speedUpShipmentEta = etaDate ? `${etaDate}${deltaTag ? ' ' + deltaTag : ''}` : String(leadShip.eta || leadShip.status);
+        recommendation = `Speed up incoming shipment · ${leadShip.id} · ETA ${speedUpShipmentEta}`;
       } else if (suggestedOrderQty > 0) {
         recommendation = `Order ${suggestedOrderQty} units`;
-      } else if (daysUntilRunout <= deliveryDays + safetyDays && incomingQty > 0) {
-        recommendation = `Monitor / Speed up ${incomingShipments[0].id}`;
-        speedUpShipmentId = incomingShipments[0].id;
       }
     }
 
@@ -119,7 +135,8 @@
       runOutDate,
       suggestedOrderQty,
       recommendation,
-      speedUpShipmentId
+      speedUpShipmentId,
+      speedUpShipmentEta
     };
   }
 
@@ -150,6 +167,9 @@
     shipments: initialShipments,
     suppliers: typeof DM.computeSupplierScorecard === 'function' ? DM.computeSupplierScorecard(initialShipments) : [],
     restockItems: buildInitialRestock(initialShipments).map((r) => enrichRestockItem(r, initialShipments)),
+    policies: typeof DM.normalizePolicies === 'function' ? DM.normalizePolicies(DM.DEFAULT_POLICIES || {}) : { priority: 'carbon', autoSimulateUsage: false, autoFlagHeartbeat: true, preferPooling: true, criticalVendorGuardrail: true, maxBudgetPerTransfer: 15000, carbonCapKg: 120 },
+    inventoryAlerts: [],
+    lastMemoDecision: null,
     usageLogs: [],
     auditEvents: [],
     filter: 'All',
@@ -197,13 +217,65 @@
       }
     },
 
+    recomputeAlerts() {
+      if (typeof DM.computeInventoryAlerts === 'function') {
+        this.inventoryAlerts = DM.computeInventoryAlerts(this, this.policies);
+      }
+    },
+
+    updatePolicies(patch = {}) {
+      this.policies = typeof DM.normalizePolicies === 'function'
+        ? DM.normalizePolicies({ ...this.policies, ...patch })
+        : { ...this.policies, ...patch };
+      this.recomputeAlerts();
+      return this.policies;
+    },
+
+    applyOptimizedRoute(shipmentId, opts = {}) {
+      const s = this.shipments.find((item) => item.id === shipmentId);
+      if (!s) throw new Error(`Shipment ${shipmentId} not found.`);
+      if (s.status === 'Delivered') throw new Error('Delivered orders cannot be rerouted.');
+      const routePlan = opts.routePlan || (typeof DM.optimizeRoute === 'function'
+        ? DM.optimizeRoute(s.origin, s.dest, s.qty, this, this.policies, s)
+        : null);
+      if (!routePlan) throw new Error('No viable network route found.');
+      const now = Date.now();
+      const co2Gain = Math.max(0, Number(routePlan.deltaCo2Kg || 0));
+      if (s.status !== 'Rerouted' && co2Gain > 0) {
+        this.co2SavedKg = Number((this.co2SavedKg + co2Gain).toFixed(2));
+      }
+      s.modeId = routePlan.modeId;
+      s.modeLabel = routePlan.modeLabel;
+      s.alternatePath = routePlan.path;
+      s.status = 'Rerouted';
+      s.eta = routePlan.etaMins >= 60 ? `${Math.floor(routePlan.etaMins / 60)}h ${routePlan.etaMins % 60}m (opt)` : `${routePlan.etaMins}m (opt)`;
+      s.speedKmh = (DM.TRANSPORT_MODES[routePlan.modeId] || DM.TRANSPORT_MODES.medium_truck).speedKmh;
+      s.silentDrop = false;
+      s.lastHeartbeat = now;
+      s.heartbeatLost = false;
+      s.lastUpdate = DM.formatTime(new Date(now));
+      pushBreadcrumb(s, `Route Applied (${routePlan.pathLabels.join('→')})`);
+      this.addAuditEvent(
+        'route_optimized',
+        `Applied ${routePlan.pathLabels.join(' → ')} on ${s.id} via ${routePlan.modeLabel} (+${co2Gain} kg CO₂ saved).`,
+        { branchId: s.dest, shipmentId: s.id, co2DeltaKg: co2Gain }
+      );
+      this.recomputeRestock();
+      this.recomputeSuppliers();
+      this.recomputeAlerts();
+      return { shipment: s, routePlan };
+    },
+
     reset() {
       this.nodes = cloneNodes(DM.NETWORK_NODES);
       this.edges = DM.NETWORK_EDGES.map((edge) => [...edge]);
       this.transportModes = cloneModes(DM.TRANSPORT_MODES);
       this.shipments = cloneShipments(DM.INITIAL_SHIPMENTS);
+      this.policies = typeof DM.normalizePolicies === 'function' ? DM.normalizePolicies(DM.DEFAULT_POLICIES || {}) : this.policies;
+      this.lastMemoDecision = null;
       this.recomputeSuppliers();
       this.restockItems = buildInitialRestock(this.shipments).map((r) => enrichRestockItem(r, this.shipments));
+      this.recomputeAlerts();
       this.usageLogs = [];
       this.auditEvents = [];
       this.filter = 'All';
@@ -255,6 +327,7 @@
       if (!Array.isArray(this.suppliers) || this.suppliers.length === 0) {
         this.recomputeSuppliers();
       }
+      this.recomputeAlerts();
       return {
         nodes: cloneNodes(this.nodes),
         edges: this.edges.map((e) => [...e]),
@@ -262,6 +335,9 @@
         shipments: cloneShipments(this.shipments),
         suppliers: cloneList(this.suppliers),
         restockItems: cloneRestock(this.restockItems),
+        policies: { ...this.policies },
+        inventoryAlerts: cloneList(this.inventoryAlerts),
+        lastMemoDecision: this.lastMemoDecision ? { ...this.lastMemoDecision } : null,
         usageLogs: cloneList(this.usageLogs),
         auditEvents: cloneList(this.auditEvents),
         logs: this.logs.map((l) => ({ ...l })),
@@ -282,7 +358,11 @@
       if (snapshot.shipments) this.shipments = cloneShipments(snapshot.shipments);
       if (Array.isArray(snapshot.suppliers)) this.suppliers = cloneList(snapshot.suppliers);
       else this.recomputeSuppliers();
+      if (snapshot.policies) this.policies = typeof DM.normalizePolicies === 'function' ? DM.normalizePolicies(snapshot.policies) : snapshot.policies;
       if (Array.isArray(snapshot.restockItems)) this.restockItems = cloneRestock(snapshot.restockItems);
+      if (Array.isArray(snapshot.inventoryAlerts)) this.inventoryAlerts = cloneList(snapshot.inventoryAlerts);
+      else this.recomputeAlerts();
+      if ('lastMemoDecision' in snapshot) this.lastMemoDecision = snapshot.lastMemoDecision;
       if (Array.isArray(snapshot.usageLogs)) this.usageLogs = cloneList(snapshot.usageLogs);
       if (Array.isArray(snapshot.auditEvents)) this.auditEvents = cloneList(snapshot.auditEvents);
       if (Array.isArray(snapshot.logs)) this.logs = snapshot.logs.map((l) => ({ ...l }));
@@ -506,10 +586,23 @@
         s.lastHeartbeat = now;
         s.heartbeatLost = false;
       } else if (status === 'Rerouted') {
-        if (s.status !== 'Rerouted') this.co2SavedKg += 18;
+        const routePlan = typeof DM.optimizeRoute === 'function'
+          ? DM.optimizeRoute(s.origin, s.dest, s.qty, this, this.policies, s)
+          : null;
+        if (routePlan) {
+          if (s.status !== 'Rerouted' && routePlan.deltaCo2Kg > 0) {
+            this.co2SavedKg = Number((this.co2SavedKg + routePlan.deltaCo2Kg).toFixed(2));
+          }
+          s.modeId = routePlan.modeId;
+          s.modeLabel = routePlan.modeLabel;
+          s.alternatePath = routePlan.path;
+          s.speedKmh = (DM.TRANSPORT_MODES[routePlan.modeId] || DM.TRANSPORT_MODES.medium_truck).speedKmh;
+          s.eta = routePlan.etaMins >= 60 ? `${Math.floor(routePlan.etaMins / 60)}h ${routePlan.etaMins % 60}m (opt)` : `${routePlan.etaMins}m (opt)`;
+        } else {
+          s.eta = 'Rerouted (55m)';
+          s.speedKmh = 84;
+        }
         s.status = 'Rerouted';
-        s.eta = 'Rerouted (55m)';
-        s.speedKmh = 84;
         s.lastHeartbeat = now;
         s.heartbeatLost = false;
       } else if (status === 'Dispatched') {
@@ -571,13 +664,26 @@
         s.eta = 'Signal Weak (No Heartbeat)';
         pushBreadcrumb(s, 'GPS Signal Dropped');
       } else if (action === 'reroute') {
+        const routePlan = typeof DM.optimizeRoute === 'function'
+          ? DM.optimizeRoute(s.origin, s.dest, s.qty, this, this.policies, s)
+          : null;
+        if (routePlan) {
+          if (s.status !== 'Rerouted' && routePlan.deltaCo2Kg > 0) {
+            this.co2SavedKg = Number((this.co2SavedKg + routePlan.deltaCo2Kg).toFixed(2));
+          }
+          s.modeId = routePlan.modeId;
+          s.modeLabel = routePlan.modeLabel;
+          s.alternatePath = routePlan.path;
+          s.speedKmh = (DM.TRANSPORT_MODES[routePlan.modeId] || DM.TRANSPORT_MODES.medium_truck).speedKmh;
+          s.eta = routePlan.etaMins >= 60 ? `${Math.floor(routePlan.etaMins / 60)}h ${routePlan.etaMins % 60}m (opt)` : `${routePlan.etaMins}m (opt)`;
+        } else {
+          s.eta = 'Rerouted (55m)';
+          s.speedKmh = 84;
+        }
         s.status = 'Rerouted';
-        s.eta = 'Rerouted (55m)';
-        s.speedKmh = 84;
         s.silentDrop = false;
         s.lastHeartbeat = now;
         s.heartbeatLost = false;
-        this.co2SavedKg += 18;
         pushBreadcrumb(s, 'Rerouted');
       } else if (action === 'ping') {
         s.lastHeartbeat = now;
@@ -688,25 +794,38 @@
     stepSimulation(now = Date.now()) {
       const events = [];
       const timeoutMs = DM.HEARTBEAT_TIMEOUT_MS || 12000;
+      const autoFlagHeartbeat = !this.policies || this.policies.autoFlagHeartbeat !== false;
 
-      // 1. Check heartbeat timeouts on active shipments
-      this.shipments.forEach((s) => {
-        if (s.status === 'Delivered' || s.status === 'Missing Anomaly') return;
-        if (s.heartbeatLost || now - s.lastHeartbeat > timeoutMs) {
-          s.status = 'Missing Anomaly';
-          s.eta = 'UNKNOWN (Heartbeat Timeout)';
-          s.speedKmh = 0;
-          s.heartbeatLost = true;
-          s.silentDrop = false;
-          s.lastUpdate = DM.formatTime(new Date(now));
-          pushBreadcrumb(s, 'Heartbeat Timeout');
-          events.push({
-            type: 'missing',
-            id: s.id,
-            message: `WATCHDOG: <strong>${s.id}</strong> missed GPS heartbeat (>12s) → flagged <b>Missing Anomaly</b>.`
-          });
+      // 1. Check heartbeat timeouts on active shipments (if policy enabled)
+      if (autoFlagHeartbeat) {
+        this.shipments.forEach((s) => {
+          if (s.status === 'Delivered' || s.status === 'Missing Anomaly') return;
+          if (s.heartbeatLost || now - s.lastHeartbeat > timeoutMs) {
+            s.status = 'Missing Anomaly';
+            s.eta = 'UNKNOWN (Heartbeat Timeout)';
+            s.speedKmh = 0;
+            s.heartbeatLost = true;
+            s.silentDrop = false;
+            s.lastUpdate = DM.formatTime(new Date(now));
+            pushBreadcrumb(s, 'Heartbeat Timeout');
+            events.push({
+              type: 'missing',
+              id: s.id,
+              message: `WATCHDOG: <strong>${s.id}</strong> missed GPS heartbeat (>12s) → flagged <b>Missing Anomaly</b>.`
+            });
+          }
+        });
+      }
+
+      // Optional Auto-Simulate Usage (OFF by default so demo stock stays stable)
+      if (this.policies && this.policies.autoSimulateUsage) {
+        for (const r of this.restockItems) {
+          if (r.avgDailyUsage > 0 && r.stockOnHand > 0) {
+            const stepBurn = Math.max(1, Math.round(r.avgDailyUsage * 0.04));
+            r.stockOnHand = Math.max(0, r.stockOnHand - stepBurn);
+          }
         }
-      });
+      }
 
       // 2. Advance active shipments that still have live telemetry
       const active = this.shipments.filter(

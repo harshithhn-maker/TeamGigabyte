@@ -44,7 +44,7 @@ function createTelemetryServer(options = {}) {
 
   function seedBootLogs() {
     if (AppState.logs.length === 0) {
-      AppState.addLog('Command Center initialized (SQLite shipments.db + 3s Telemetry).', 'info');
+      AppState.addLog('Command Center ready (3s live telemetry).', 'info');
       AppState.addLog('ALERT: <strong>DM-103</strong> missing telemetry detected between Mangaluru & Hubballi.', 'missing');
       AppState.addLog('<strong>DM-102</strong> delayed en route to Kalaburagi (+45m supplier lag).', 'delay');
     }
@@ -52,9 +52,17 @@ function createTelemetryServer(options = {}) {
   seedBootLogs();
 
   const sseClients = new Set();
+  let toastSeq = 0;
+
+  function stampToast(toast) {
+    if (!toast) return null;
+    if (toast.id) return toast;
+    return { id: `t-${Date.now()}-${++toastSeq}`, ...toast };
+  }
 
   function sendJson(res, statusCode, payload) {
-    const body = JSON.stringify(payload);
+    const stamped = payload && payload.toast ? { ...payload, toast: stampToast(payload.toast) } : payload;
+    const body = JSON.stringify(stamped);
     res.writeHead(statusCode, {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store'
@@ -63,7 +71,8 @@ function createTelemetryServer(options = {}) {
   }
 
   function broadcastSse(eventName, payload) {
-    const data = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+    const stamped = payload && payload.toast ? { ...payload, toast: stampToast(payload.toast) } : payload;
+    const data = `event: ${eventName}\ndata: ${JSON.stringify(stamped)}\n\n`;
     for (const client of sseClients) {
       if (!client.writableEnded) {
         client.write(data);
@@ -195,7 +204,7 @@ function createTelemetryServer(options = {}) {
     if (req.method === 'GET' && urlPath === '/api/suppliers') {
       const suppliers = Array.isArray(AppState.suppliers) ? AppState.suppliers : [];
       const critical = suppliers.filter((s) => s.trustTier === 'Critical Risk');
-      const bestAlt = suppliers.find((s) => s.trustTier !== 'Critical Risk') || suppliers[0] || null;
+      const bestAlt = DM.pickRecommendedBackupVendor(suppliers);
       return sendJson(res, 200, {
         suppliers,
         criticalCount: critical.length,
@@ -457,12 +466,340 @@ function createTelemetryServer(options = {}) {
       return sendJson(res, 200, { snapshot });
     }
 
+    if (req.method === 'POST' && urlPath === '/api/policies') {
+      try {
+        const body = await readJsonBody(req);
+        const policies = dbLayer.updatePoliciesTx(AppState, body || {});
+        if (
+          AppState.lastMemoDecision &&
+          (String(AppState.lastMemoDecision.meta?.matchedRule || '').startsWith('policy_priority_') ||
+            String(AppState.lastMemoDecision.action_taken || '').includes('operational policy priority'))
+        ) {
+          AppState.lastMemoDecision = null;
+        }
+        AppState.addLog(
+          `Policies updated: <b>${policies.priority}</b> priority, cap ₹${policies.maxBudgetPerTransfer} / ${policies.carbonCapKg} kg CO₂.`,
+          'reroute'
+        );
+        const toast = stampToast({ title: 'Policies Updated', message: `Priority: ${policies.priority} · CO₂ Cap: ${policies.carbonCapKg} kg.`, type: 'info' });
+        const snapshot = AppState.getSnapshot();
+        broadcastSse('snapshot', { snapshot, toast });
+        return sendJson(res, 200, { policies, snapshot, toast });
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/warehouse/rebalance') {
+      try {
+        const body = await readJsonBody(req);
+        const alerts = AppState.inventoryAlerts || DM.computeInventoryAlerts(AppState, AppState.policies);
+        const targetAlert = (body.alertKey && alerts.find((a) => a.alertKey === body.alertKey)) || alerts[0];
+        if (!targetAlert) {
+          return sendJson(res, 400, { error: 'No active low-stock or run-out alerts require rebalancing.' });
+        }
+        const plan = targetAlert.rebalancePlan;
+        if (!plan) {
+          return sendJson(res, 400, { error: `No branch holds sufficient surplus above safety buffer for ${targetAlert.product}.` });
+        }
+        const suppliers = Array.isArray(AppState.suppliers) ? AppState.suppliers : [];
+        const trustedCarrier = (suppliers.find((s) => s.trustTier === 'Trusted') || { name: 'Dunder Fleet Express' }).name;
+        const created = dbLayer.createOrderTx(AppState, {
+          origin: plan.originId,
+          dest: targetAlert.branchId,
+          qty: targetAlert.qtyRecommended,
+          productType: targetAlert.productType,
+          product: targetAlert.product,
+          skuId: targetAlert.skuId,
+          modeId: plan.route.modeId,
+          carrier: trustedCarrier,
+          alternatePath: plan.route.path,
+          sdgOverrideFlag: false
+        });
+        dbLayer.evaluateInventoryAlertsTx(AppState, Date.now());
+        AppState.addLog(
+          `Auto-Rebalance <strong>${created.id}</strong>: ${targetAlert.qtyRecommended} ${targetAlert.product} from ${plan.originName} → ${targetAlert.branchName} (${plan.route.pathLabels.join(' → ')}).`,
+          'reroute'
+        );
+        const toast = stampToast({ title: 'Auto-Rebalance Dispatched', message: `${created.id}: ${plan.originName} → ${targetAlert.branchName}`, type: 'reroute' });
+        const snapshot = AppState.getSnapshot();
+        broadcastSse('snapshot', { snapshot, toast });
+        return sendJson(res, 201, { shipment: created, plan, snapshot, toast });
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+    }
+
+    const applyRouteMatch = urlPath.match(/^\/api\/shipments\/([^/]+)\/apply-route$/);
+    if (req.method === 'POST' && applyRouteMatch) {
+      try {
+        const shipmentId = decodeURIComponent(applyRouteMatch[1]);
+        const body = await readJsonBody(req);
+        const result = dbLayer.applyOptimizedRouteTx(AppState, shipmentId, { routePlan: body.routePlan });
+        AppState.addLog(
+          `<strong>${shipmentId}</strong> route optimized: ${result.routePlan.pathLabels.join(' → ')} (${result.routePlan.modeLabel}, ${result.routePlan.deltaCo2Kg >= 0 ? '+' : ''}${result.routePlan.deltaCo2Kg} kg CO₂).`,
+          'reroute'
+        );
+        const toast = stampToast({
+          title: `Route Applied (${shipmentId})`,
+          message: `${result.routePlan.pathLabels.join(' → ')} · ${result.routePlan.deltaCo2Kg} kg CO₂ delta`,
+          type: 'reroute'
+        });
+        const snapshot = AppState.getSnapshot();
+        broadcastSse('snapshot', { snapshot, toast });
+        return sendJson(res, 200, { ...result, snapshot, toast });
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && (urlPath === '/memo' || urlPath === '/api/memo')) {
+      try {
+        const startMs = Date.now();
+        const body = await readJsonBody(req);
+        const memo = String(body.memo || '').trim();
+        const validation = DM.validateMemoInput(memo, AppState);
+
+        if (!validation.valid) {
+          const latencyMs = Math.max(1, Date.now() - startMs);
+          const ignoredCard = {
+            status: 'ignored',
+            provider: 'Ignored',
+            reason: validation.reason,
+            thought: 'Input rejected by relevance guardrail before invoking AI.',
+            action_taken: 'None (ignored — no state changed).',
+            affected_branches: [],
+            sdg_delta: {},
+            trace: [`Ignored memo "${memo}": ${validation.reason}`],
+            meta: {
+              latencyMs,
+              matchedRule: 'relevance_guardrail',
+              fallbackReason: 'Rejected at pre-LLM supply-chain relevance guardrail.'
+            }
+          };
+          AppState.lastMemoDecision = ignoredCard;
+          const toast = { title: 'Memo Ignored', message: validation.reason, type: 'info' };
+          const snapshot = AppState.getSnapshot();
+          return sendJson(res, 200, { ...ignoredCard, snapshot, toast });
+        }
+
+        const sdgSnapBefore = DM.computeSdgBreakdown(AppState);
+        const beforeMetrics = {
+          sdg9: Number(sdgSnapBefore.sdg9.scorePct ?? 0),
+          sdg12: Number(sdgSnapBefore.sdg12.total ?? 0),
+          sdg13: Number(sdgSnapBefore.sdg13.totalKg ?? 0)
+        };
+
+        let decision = null;
+        const fallbackNotes = [];
+        // 1. Optional Gemini primary -> Groq fallback -> Deterministic Rule-Based Fallback
+        const geminiKey = process.env.GEMINI_API_KEY;
+        const groqKey = process.env.GROQ_API_KEY;
+        const summaryPrompt = `You are the Dunder Mifflin Supply Chain Agent. Policies: ${JSON.stringify(AppState.policies)}. Alerts: ${JSON.stringify((AppState.inventoryAlerts || []).slice(0, 4).map((a) => ({ branch: a.branchId, product: a.product, daysLeft: a.daysUntilRunout })))}. Shipments: ${JSON.stringify(AppState.shipments.slice(0, 8).map((s) => ({ id: s.id, origin: s.origin, dest: s.dest, status: s.status, carrier: s.carrier })))}. Memo: "${memo}". CRITICAL RULE: If the memo is gibberish or unrelated to Dunder Mifflin shipments, inventory, suppliers, policies, or routes, return ONLY JSON {"status":"ignored","reason":"${DM.MEMO_IGNORE_REASON}","thought":"Memo is unrelated to supply chain operations.","action_taken":"None","affected_branches":[],"sdg_delta":{}} and take NO action. Otherwise return ONLY JSON with keys: status ("executed"), thought, action_taken, affected_branches (array of branch ids), sdg_delta (object with sdg9, sdg12, sdg13).`;
+
+        if (geminiKey && typeof fetch === 'function') {
+          try {
+            const gRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ contents: [{ parts: [{ text: summaryPrompt }] }] })
+            });
+            if (gRes.ok) {
+              const gJson = await gRes.json();
+              const text = gJson?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+              const m = text.match(/\{[\s\S]*\}/);
+              if (m) {
+                const parsed = JSON.parse(m[0]);
+                if (parsed.status === 'ignored') {
+                  decision = {
+                    status: 'ignored',
+                    provider: 'Ignored',
+                    matchedRule: 'llm_relevance_guardrail',
+                    fallbackReason: 'Gemini classified memo as unrelated to supply-chain operations.',
+                    reason: parsed.reason || DM.MEMO_IGNORE_REASON,
+                    thought: parsed.thought || 'Gemini classified memo as unrelated to supply chain operations.',
+                    action_taken: 'None (ignored — no state changed).',
+                    affected_branches: [],
+                    sdg_delta: {},
+                    execution: { type: 'none' },
+                    trace: ['Gemini returned status=ignored; no mutation executed.']
+                  };
+                } else {
+                  const fallbackExec = DM.interpretMemoOffline(memo, AppState);
+                  decision = {
+                    ...fallbackExec,
+                    ...parsed,
+                    status: 'executed',
+                    provider: 'Gemini',
+                    matchedRule: parsed.matched_rule || fallbackExec.matchedRule || 'gemini_llm_intent',
+                    fallbackReason: null,
+                    execution: fallbackExec.status === 'ignored' ? { type: 'none' } : fallbackExec.execution
+                  };
+                }
+              } else {
+                fallbackNotes.push('Gemini response did not contain valid JSON.');
+              }
+            } else {
+              fallbackNotes.push(`Gemini HTTP ${gRes.status}.`);
+            }
+          } catch (gErr) {
+            fallbackNotes.push(`Gemini request failed (${gErr.message || 'network'}).`);
+          }
+        } else {
+          fallbackNotes.push('GEMINI_API_KEY not configured.');
+        }
+
+        if (!decision && groqKey && typeof fetch === 'function') {
+          try {
+            const qRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${groqKey}` },
+              body: JSON.stringify({
+                model: 'llama-3.3-70b-versatile',
+                messages: [{ role: 'user', content: summaryPrompt }],
+                temperature: 0.1
+              })
+            });
+            if (qRes.ok) {
+              const qJson = await qRes.json();
+              const text = qJson?.choices?.[0]?.message?.content || '';
+              const m = text.match(/\{[\s\S]*\}/);
+              if (m) {
+                const parsed = JSON.parse(m[0]);
+                if (parsed.status === 'ignored') {
+                  decision = {
+                    status: 'ignored',
+                    provider: 'Ignored',
+                    matchedRule: 'llm_relevance_guardrail',
+                    fallbackReason: `Groq fallback (${fallbackNotes.join(' ')}) classified memo as unrelated.`,
+                    reason: parsed.reason || DM.MEMO_IGNORE_REASON,
+                    thought: parsed.thought || 'Groq classified memo as unrelated to supply chain operations.',
+                    action_taken: 'None (ignored — no state changed).',
+                    affected_branches: [],
+                    sdg_delta: {},
+                    execution: { type: 'none' },
+                    trace: ['Groq returned status=ignored; no mutation executed.']
+                  };
+                } else {
+                  const fallbackExec = DM.interpretMemoOffline(memo, AppState);
+                  decision = {
+                    ...fallbackExec,
+                    ...parsed,
+                    status: 'executed',
+                    provider: 'Groq',
+                    matchedRule: parsed.matched_rule || fallbackExec.matchedRule || 'groq_llm_intent',
+                    fallbackReason: fallbackNotes.join(' ') || 'Switched to Groq fallback.',
+                    execution: fallbackExec.status === 'ignored' ? { type: 'none' } : fallbackExec.execution
+                  };
+                }
+              } else {
+                fallbackNotes.push('Groq response did not contain valid JSON.');
+              }
+            } else {
+              fallbackNotes.push(`Groq HTTP ${qRes.status}.`);
+            }
+          } catch (qErr) {
+            fallbackNotes.push(`Groq request failed (${qErr.message || 'network'}).`);
+          }
+        } else if (!decision) {
+          fallbackNotes.push('GROQ_API_KEY not configured.');
+        }
+
+        if (!decision) {
+          decision = DM.interpretMemoOffline(memo, AppState);
+          decision.fallbackReason = `${fallbackNotes.join(' ')} Executed deterministic rule-based engine.`.trim();
+        }
+
+        if (decision.status === 'ignored') {
+          const latencyMs = Math.max(1, Date.now() - startMs);
+          const ignoredCard = {
+            status: 'ignored',
+            provider: 'Ignored',
+            reason: decision.reason || DM.MEMO_IGNORE_REASON,
+            thought: decision.thought || 'Memo did not match an actionable supply chain instruction.',
+            action_taken: 'None (ignored — no state changed).',
+            affected_branches: [],
+            sdg_delta: {},
+            trace: decision.trace || [],
+            meta: {
+              latencyMs,
+              matchedRule: decision.matchedRule || 'relevance_guardrail',
+              fallbackReason: decision.fallbackReason || 'Input lacked an actionable supply-chain entity or intent.'
+            }
+          };
+          AppState.lastMemoDecision = ignoredCard;
+          const toast = { title: 'Memo Ignored', message: ignoredCard.reason, type: 'info' };
+          const snapshot = AppState.getSnapshot();
+          return sendJson(res, 200, { ...ignoredCard, snapshot, toast });
+        }
+
+        // Execute constraint-checked DB transaction atomically
+        const exec = decision.execution || { type: 'none' };
+        if (exec.type === 'apply_route' && exec.shipmentId) {
+          dbLayer.applyOptimizedRouteTx(AppState, exec.shipmentId, { routePlan: exec.routePlan });
+        } else if (exec.type === 'rebalance' && exec.origin && exec.dest) {
+          const suppliers = Array.isArray(AppState.suppliers) ? AppState.suppliers : [];
+          const trustedCarrier = (suppliers.find((s) => s.trustTier === 'Trusted') || { name: 'Dunder Fleet Express' }).name;
+          dbLayer.createOrderTx(AppState, {
+            origin: exec.origin,
+            dest: exec.dest,
+            qty: exec.qty,
+            productType: exec.productType,
+            product: exec.product,
+            skuId: exec.skuId,
+            modeId: exec.modeId,
+            carrier: trustedCarrier,
+            alternatePath: exec.alternatePath
+          });
+          dbLayer.evaluateInventoryAlertsTx(AppState, Date.now());
+        } else if (exec.type === 'policy' && exec.patch) {
+          dbLayer.updatePoliciesTx(AppState, exec.patch);
+        }
+
+        const sdgSnapAfter = DM.computeSdgBreakdown(AppState);
+        const afterMetrics = {
+          sdg9: Number(sdgSnapAfter.sdg9.scorePct ?? 0),
+          sdg12: Number(sdgSnapAfter.sdg12.total ?? 0),
+          sdg13: Number(sdgSnapAfter.sdg13.totalKg ?? 0)
+        };
+        const latencyMs = Math.max(1, Date.now() - startMs);
+
+        const cleanCard = {
+          status: 'executed',
+          provider: decision.provider || 'Fallback (Rule-based)',
+          thought: decision.thought,
+          action_taken: decision.action_taken,
+          affected_branches: decision.affected_branches || [],
+          sdg_delta: decision.sdg_delta || {},
+          trace: decision.trace || [],
+          meta: {
+            latencyMs,
+            matchedRule: decision.matchedRule || 'rule_engine',
+            fallbackReason: decision.fallbackReason ?? null,
+            sdgComparison: {
+              before: beforeMetrics,
+              after: afterMetrics
+            }
+          }
+        };
+        AppState.lastMemoDecision = cleanCard;
+        AppState.addLog(`CP4 Agent [${cleanCard.provider}]: ${cleanCard.action_taken}`, 'reroute');
+        const toast = stampToast({ title: 'CP4 Agent Executed', message: cleanCard.action_taken, type: 'reroute' });
+        const snapshot = AppState.getSnapshot();
+        broadcastSse('snapshot', { snapshot, toast });
+        return sendJson(res, 200, { ...cleanCard, snapshot, toast });
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+    }
+
     if (req.method === 'POST' && urlPath === '/api/reset') {
       dbLayer.resetDatabase(AppState);
+      AppState.lastMemoDecision = null;
       AppState.logs = [];
       seedBootLogs();
       const snapshot = AppState.getSnapshot();
-      const toast = { title: 'Demo Reset', message: 'Restored initial shipments, stock, and SQLite DB.', type: 'info' };
+      const toast = stampToast({ title: 'Baseline Reset', message: 'Restored initial shipments and stock.', type: 'info' });
       broadcastSse('snapshot', { snapshot, toast });
       return sendJson(res, 200, { snapshot, toast });
     }
@@ -478,13 +815,23 @@ function createTelemetryServer(options = {}) {
   const tickHandle = setInterval(() => {
     if (!AppState.isSimRunning) return;
     try {
-      const events = AppState.stepSimulation(Date.now());
+      const now = Date.now();
+      const events = AppState.stepSimulation(now);
       events.forEach((ev) => AppState.addLog(ev.message, ev.type));
       dbLayer.applySimulationEventsTx(AppState, events);
+      const firedAlerts = dbLayer.evaluateInventoryAlertsTx(AppState, now);
+      firedAlerts.forEach((a) => {
+        AppState.addLog(
+          `ALERT: <strong>${a.product}</strong> at ${a.branchName} (${a.daysUntilRunout ?? '0'}d left) — auto-rebalance available from ${a.rebalancePlan ? a.rebalancePlan.originName : 'reserve'}.`,
+          'delay'
+        );
+      });
       const alertEvent = events.find((e) => e.type === 'missing');
       const toast = alertEvent
         ? { title: 'Watchdog Alert!', message: `${alertEvent.id} missed GPS heartbeat.`, type: 'missing' }
-        : null;
+        : firedAlerts.length > 0
+          ? { title: 'Smart Warehouse Alert', message: `${firedAlerts[0].product} low at ${firedAlerts[0].branchName}.`, type: 'delay' }
+          : null;
       broadcastSse('tick', { snapshot: AppState.getSnapshot(), toast });
     } catch {
       try {

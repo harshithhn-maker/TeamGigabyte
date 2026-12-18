@@ -324,6 +324,33 @@ test('multi-modal capacity enforcement, corridor pooling, SDG pre-order preview,
   assert.ok(preview.co2Kg > 0);
   assert.ok(preview.carbonAlert && preview.carbonAlert.penaltyKg > 0);
   assert.ok(preview.bestPool && preview.bestPool.freeReams >= 150);
+
+  // 5. Exact CO2 delta math & real label (no undefined) for 25 reams central -> mysuru via Air Cargo
+  const mysuruAirPreview = globalThis.DM.computePreOrderPreview({
+    originId: 'central',
+    destId: 'mysuru',
+    productName: 'A4 Standard Reams',
+    qty: 25,
+    modeId: 'air',
+    inventoryItems: poolRes.data.snapshot.restockItems,
+    shipments: poolRes.data.snapshot.shipments
+  });
+  assert.equal(mysuruAirPreview.distanceKm, 128);
+  assert.equal(mysuruAirPreview.co2Kg, 6.4);
+  assert.ok(mysuruAirPreview.carbonAlert, 'Air Cargo over 128km must trigger Wait & Save Carbon alert');
+  assert.ok(
+    mysuruAirPreview.carbonAlert.targetLabel && !String(mysuruAirPreview.carbonAlert.targetLabel).includes('undefined'),
+    'carbonAlert.targetLabel must be a real label without undefined'
+  );
+  assert.equal(
+    mysuruAirPreview.carbonAlert.greenerLabel,
+    mysuruAirPreview.carbonAlert.targetLabel
+  );
+  assert.equal(
+    mysuruAirPreview.carbonAlert.savedKg,
+    Number((mysuruAirPreview.co2Kg - mysuruAirPreview.carbonAlert.altCo2Kg).toFixed(2))
+  );
+  assert.ok(mysuruAirPreview.carbonAlert.savedKg > 5);
 });
 
 test('SQLite SSE server supports shipments, restock usage, delivered lock, and SSE cap', async (t) => {
@@ -486,27 +513,28 @@ test('CP3 Supplier Scorecard tracks reliability tiers, upgrades pre-CP3 DBs, and
   const { port } = server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
 
-  // 1. Seed state contains all 4 suppliers across Trusted / Watchlist / Critical Risk
+  // 1. Seed state differentiates active-only vs delayed vs missing-anomaly carriers (never 100/100 for 0% completed)
   const supRes = await requestJson(baseUrl, 'GET', '/api/suppliers');
   assert.equal(supRes.status, 200);
   assert.ok(Array.isArray(supRes.data.suppliers) && supRes.data.suppliers.length >= 4);
   const malnad = supRes.data.suppliers.find((s) => s.name === 'Malnad Freight Co.');
   const deccan = supRes.data.suppliers.find((s) => s.name === 'Deccan Paper Haulers');
   const dunder = supRes.data.suppliers.find((s) => s.name === 'Dunder Fleet Express');
-  assert.equal(dunder.trustTier, 'Trusted');
-  assert.equal(deccan.trustTier, 'Watchlist');
+  const kaveri = supRes.data.suppliers.find((s) => s.name === 'Kaveri Logistics');
+  assert.equal(dunder.onTimeRatePct, null);
+  assert.equal(kaveri.onTimeRatePct, null);
+  assert.ok(dunder.reliabilityScore < 85 && dunder.trustTier === 'Watchlist');
+  assert.ok(kaveri.reliabilityScore < 85 && kaveri.trustTier === 'Watchlist');
+  assert.equal(deccan.onTimeRatePct, 0);
+  assert.equal(deccan.avgDelayHrs, 0.75);
+  assert.equal(deccan.trustTier, 'Critical Risk');
+  assert.equal(malnad.onTimeRatePct, 50);
+  assert.equal(malnad.avgDelayHrs, 1);
   assert.equal(malnad.trustTier, 'Critical Risk');
   assert.ok(supRes.data.backupRecommendation);
-  assert.equal(supRes.data.backupRecommendation.recommendedBackup.trustTier, 'Trusted');
+  assert.notEqual(supRes.data.backupRecommendation.recommendedBackup.trustTier, 'Critical Risk');
 
-  // 2. Marking Dunder Fleet Express DM-101 as Missing Anomaly drops its score synchronously
-  const missRes = await requestJson(baseUrl, 'POST', '/api/shipments/DM-101/action', { action: 'missing' });
-  assert.equal(missRes.status, 200);
-  const dunderAfterMiss = missRes.data.snapshot.suppliers.find((s) => s.name === 'Dunder Fleet Express');
-  assert.equal(dunderAfterMiss.missingAnomalyCount, 1);
-  assert.ok(dunderAfterMiss.reliabilityScore < 85);
-
-  // 3. Rerouting and Delivering DM-103 restores Malnad Freight Co. above Critical Risk & updates onTimeRatePct
+  // 2. Rerouting and Delivering DM-103 restores Malnad Freight Co. to Trusted (100% 2/2)
   const rerouteRes = await requestJson(baseUrl, 'POST', '/api/shipments/DM-103/action', { action: 'reroute' });
   assert.equal(rerouteRes.status, 200);
   const deliverRes = await requestJson(baseUrl, 'POST', '/api/shipments/DM-103/action', { action: 'deliver' });
@@ -514,5 +542,144 @@ test('CP3 Supplier Scorecard tracks reliability tiers, upgrades pre-CP3 DBs, and
   const malnadAfter = deliverRes.data.snapshot.suppliers.find((s) => s.name === 'Malnad Freight Co.');
   assert.equal(malnadAfter.deliveredOnTime, 2);
   assert.equal(malnadAfter.onTimeRatePct, 100);
+  assert.equal(malnadAfter.reliabilityScore, 100);
   assert.equal(malnadAfter.trustTier, 'Trusted');
+
+  // 3. Marking Dunder Fleet Express DM-101 as Missing Anomaly drops Dunder to Critical Risk and recommends Malnad (real history)
+  const missRes = await requestJson(baseUrl, 'POST', '/api/shipments/DM-101/action', { action: 'missing' });
+  assert.equal(missRes.status, 200);
+  const dunderAfterMiss = missRes.data.snapshot.suppliers.find((s) => s.name === 'Dunder Fleet Express');
+  assert.equal(dunderAfterMiss.missingAnomalyCount, 1);
+  assert.equal(dunderAfterMiss.avgDelayHrs, 2);
+  assert.equal(dunderAfterMiss.trustTier, 'Critical Risk');
+  const supAfterMiss = await requestJson(baseUrl, 'GET', '/api/suppliers');
+  assert.equal(supAfterMiss.data.backupRecommendation.recommendedBackup.name, 'Malnad Freight Co.');
+});
+
+test('CP4 policies, NETWORK_EDGES shortest-path optimizer, surplus auto-rebalance, cooldowns, and /memo agent', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-cp4-'));
+  const dbPath = path.join(tmpDir, 'shipments.db');
+
+  const server = createTelemetryServer({ tickIntervalMs: 5000, dbPath, maxSseClients: 2 });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  // 1. Single Source of Truth: getActionNeededRestockItems matches snapshot.inventoryAlerts
+  const stRes = await requestJson(baseUrl, 'GET', '/api/state');
+  assert.equal(stRes.status, 200);
+  assert.equal(stRes.data.policies.autoSimulateUsage, false);
+  const actionCount = globalThis.DM.getActionNeededRestockItems(stRes.data.restockItems).length;
+  assert.equal(actionCount, stRes.data.inventoryAlerts.length);
+
+  // 2. NETWORK_EDGES optimizer picks an alternate path around Missing Anomaly corridor (mangaluru -> hubballi)
+  const routePlan = globalThis.DM.optimizeRoute('mangaluru', 'hubballi', 300, stRes.data, stRes.data.policies, {
+    modeId: 'medium_truck'
+  });
+  assert.ok(routePlan);
+  assert.ok(Array.isArray(routePlan.path) && routePlan.path.length >= 2);
+  // Because mangaluru <-> hubballi carries DM-103 (Missing Anomaly, 4.5x), optimizer prefers multi-hop bypass via mysuru
+  assert.ok(routePlan.path.length > 2);
+
+  // 3. Apply Route persists alternatePath & deltaCo2Kg atomically
+  const applyRes = await requestJson(baseUrl, 'POST', '/api/shipments/DM-103/apply-route', {});
+  assert.equal(applyRes.status, 200);
+  assert.equal(applyRes.data.shipment.status, 'Rerouted');
+  assert.ok(Array.isArray(applyRes.data.shipment.alternatePath) && applyRes.data.shipment.alternatePath.length > 2);
+
+  // 4. Policy update & Surplus-Safe Auto-Rebalance
+  const polRes = await requestJson(baseUrl, 'POST', '/api/policies', {
+    priority: 'speed',
+    maxBudgetPerTransfer: 25000,
+    carbonCapKg: 200
+  });
+  assert.equal(polRes.status, 200);
+  assert.equal(polRes.data.policies.priority, 'speed');
+
+  const topAlert = polRes.data.snapshot.inventoryAlerts[0];
+  if (topAlert && topAlert.rebalancePlan) {
+    assert.ok(topAlert.rebalancePlan.surplusReams >= topAlert.qtyRecommended);
+    const rebRes = await requestJson(baseUrl, 'POST', '/api/warehouse/rebalance', {
+      alertKey: topAlert.alertKey
+    });
+    assert.equal(rebRes.status, 201);
+    assert.equal(rebRes.data.shipment.origin, topAlert.rebalancePlan.originId);
+    assert.equal(rebRes.data.shipment.dest, topAlert.branchId);
+  }
+
+  // 5. /memo guardrail rejects empty, short, gibberish, and irrelevant memos without mutating state or audit_events
+  const beforeStateRes = await requestJson(baseUrl, 'GET', '/api/state');
+  const beforeShipCount = beforeStateRes.data.shipments.length;
+  const beforeAuditCount = (beforeStateRes.data.auditEvents || []).length;
+  const beforePriority = beforeStateRes.data.policies.priority;
+
+  for (const badMemo of ['', 'hi', 'asdfghjkl', 'tell me a joke about cats', 'how much does a pizza cost']) {
+    const badRes = await requestJson(baseUrl, 'POST', '/memo', { memo: badMemo });
+    assert.equal(badRes.status, 200);
+    assert.equal(badRes.data.status, 'ignored');
+    assert.equal(badRes.data.provider, 'Ignored');
+    assert.equal(
+      badRes.data.reason,
+      'Not an actionable supply chain memo. Try mentioning a shipment (DM-101), branch (Mysuru), supplier, or restock/reroute instruction.'
+    );
+  }
+  const afterIgnoredState = await requestJson(baseUrl, 'GET', '/api/state');
+  assert.equal(afterIgnoredState.data.shipments.length, beforeShipCount);
+  assert.equal((afterIgnoredState.data.auditEvents || []).length, beforeAuditCount);
+  assert.equal(afterIgnoredState.data.policies.priority, beforePriority);
+
+  // 5b. /memo endpoint returns structured JSON decision card with provider badge on valid memo
+  const memoRes = await requestJson(baseUrl, 'POST', '/memo', {
+    memo: 'Expedite DM-102 around delayed corridor and prioritize cost'
+  });
+  assert.equal(memoRes.status, 200);
+  assert.equal(memoRes.data.status, 'executed');
+  assert.equal(memoRes.data.provider, 'Fallback (Rule-based)');
+  assert.ok(typeof memoRes.data.thought === 'string' && memoRes.data.thought.length > 5);
+  assert.ok(typeof memoRes.data.action_taken === 'string' && memoRes.data.action_taken.length > 5);
+  assert.ok(Array.isArray(memoRes.data.affected_branches));
+  assert.ok(memoRes.data.sdg_delta && typeof memoRes.data.sdg_delta === 'object');
+  assert.ok(memoRes.data.meta && typeof memoRes.data.meta.latencyMs === 'number');
+  assert.ok(typeof memoRes.data.meta.matchedRule === 'string' && memoRes.data.meta.matchedRule.length > 0);
+  assert.ok(memoRes.data.meta.sdgComparison && memoRes.data.meta.sdgComparison.before && memoRes.data.meta.sdgComparison.after);
+  assert.equal(typeof memoRes.data.meta.sdgComparison.before.sdg12, 'number');
+  assert.equal(typeof memoRes.data.meta.sdgComparison.before.sdg13, 'number');
+  assert.ok(memoRes.data.snapshot.lastMemoDecision);
+
+  const memoRouteRes = await requestJson(baseUrl, 'POST', '/memo', {
+    memo: 'Reroute DM-103 avoiding Hubballi delay'
+  });
+  assert.equal(memoRouteRes.status, 200);
+  assert.equal(memoRouteRes.data.status, 'executed');
+  assert.equal(memoRouteRes.data.meta.matchedRule, 'shipment_route_optimize (DM-103)');
+  assert.equal(typeof memoRouteRes.data.meta.sdgComparison.after.sdg13, 'number');
+
+  // 5c. Policy memo followed by manual /api/policies override clears stale policy decision & stamps unique toast ID
+  const memoCarbonRes = await requestJson(baseUrl, 'POST', '/memo', {
+    memo: 'Switch policy priority to carbon'
+  });
+  assert.equal(memoCarbonRes.status, 200);
+  assert.equal(memoCarbonRes.data.meta.matchedRule, 'policy_priority_carbon');
+  assert.ok(memoCarbonRes.data.toast && memoCarbonRes.data.toast.id);
+  const manualCostRes = await requestJson(baseUrl, 'POST', '/api/policies', { priority: 'cost' });
+  assert.equal(manualCostRes.status, 200);
+  assert.equal(manualCostRes.data.policies.priority, 'cost');
+  assert.equal(manualCostRes.data.snapshot.lastMemoDecision, null);
+  assert.ok(manualCostRes.data.toast && manualCostRes.data.toast.id);
+  assert.notEqual(manualCostRes.data.toast.id, memoCarbonRes.data.toast.id);
+
+  // 6. Alert deduplication cooldown fires once then suppresses repeats inside alertCooldownMs
+  const dbLayer = initDatabase(path.join(tmpDir, 'cooldown.db'), globalThis.DM);
+  const localState = globalThis.DM.AppState.reset();
+  dbLayer.loadIntoAppState(localState);
+  const firstFire = dbLayer.evaluateInventoryAlertsTx(localState, 1000000);
+  const secondFire = dbLayer.evaluateInventoryAlertsTx(localState, 1005000);
+  assert.ok(firstFire.length > 0);
+  assert.equal(secondFire.length, 0);
+  dbLayer.db.close();
 });

@@ -13,6 +13,7 @@
     onToast: null,
     onTransportChange: null,
     mode: 'local', // 'sse' | 'local'
+    seenToastIds: new Set(),
 
     isHttpOrigin() {
       return (
@@ -64,7 +65,17 @@
         DM.AppState.applySnapshot(payload.snapshot);
       }
       if (payload.toast && typeof this.onToast === 'function') {
-        this.onToast(payload.toast.title, payload.toast.message, payload.toast.type);
+        const tid = payload.toast.id;
+        if (!tid || !this.seenToastIds.has(tid)) {
+          if (tid) {
+            this.seenToastIds.add(tid);
+            if (this.seenToastIds.size > 120) {
+              const oldest = this.seenToastIds.values().next().value;
+              this.seenToastIds.delete(oldest);
+            }
+          }
+          this.onToast(payload.toast.title, payload.toast.message, payload.toast.type);
+        }
       }
       if (typeof this.onUpdate === 'function') {
         this.onUpdate();
@@ -189,13 +200,13 @@
         throw new Error(err.error || `Request failed (${res.status})`);
       }
       const data = await res.json();
-      // Update immediately and share across follower tabs even if SSE tick is 1s away
+      // Update immediately and share snapshot across follower tabs (SSE delivers toast once)
       if (data && data.snapshot) {
         this.applyIncomingPayload({ snapshot: data.snapshot, toast: data.toast });
         if (this.channel) {
           this.channel.postMessage({
             type: 'sse_payload',
-            payload: { snapshot: data.snapshot, toast: data.toast }
+            payload: { snapshot: data.snapshot }
           });
         }
       }
@@ -365,6 +376,150 @@
       if (this.onToast) this.onToast('Usage Logged', `${updated.product}: avg ${updated.avgDailyUsage}/day.`, 'info');
       if (this.onUpdate) this.onUpdate();
       return { item: updated };
+    },
+
+    async updatePolicies(patch) {
+      if (this.mode === 'sse') {
+        return this.postJson('/api/policies', patch);
+      }
+      const policies = DM.AppState.updatePolicies(patch);
+      if (
+        DM.AppState.lastMemoDecision &&
+        (String(DM.AppState.lastMemoDecision.meta?.matchedRule || '').startsWith('policy_priority_') ||
+          String(DM.AppState.lastMemoDecision.action_taken || '').includes('operational policy priority'))
+      ) {
+        DM.AppState.lastMemoDecision = null;
+      }
+      DM.AppState.addLog(`Policies updated: priority=${policies.priority}, carbonCap=${policies.carbonCapKg}kg.`, 'reroute');
+      this.broadcastLocalSnapshot();
+      if (this.onToast) this.onToast('Policies Updated', `Priority: ${policies.priority} · CO₂ Cap: ${policies.carbonCapKg} kg.`, 'info');
+      if (this.onUpdate) this.onUpdate();
+      return { policies };
+    },
+
+    async rebalanceWarehouse(alertKey) {
+      if (this.mode === 'sse') {
+        return this.postJson('/api/warehouse/rebalance', { alertKey });
+      }
+      const alerts = DM.AppState.inventoryAlerts || DM.computeInventoryAlerts(DM.AppState, DM.AppState.policies);
+      const target = (alertKey && alerts.find((a) => a.alertKey === alertKey)) || alerts[0];
+      if (!target || !target.rebalancePlan) {
+        throw new Error('No eligible surplus source branch above safety buffer.');
+      }
+      const created = DM.AppState.addShipment({
+        origin: target.rebalancePlan.originId,
+        dest: target.branchId,
+        qty: target.qtyRecommended,
+        productType: target.productType,
+        product: target.product,
+        skuId: target.skuId,
+        modeId: target.rebalancePlan.route.modeId,
+        carrier: 'Dunder Fleet Express'
+      });
+      created.alternatePath = target.rebalancePlan.route.path;
+      DM.AppState.recomputeAlerts();
+      DM.AppState.addLog(`Auto-Rebalance <strong>${created.id}</strong>: ${target.rebalancePlan.originName} → ${target.branchName}.`, 'reroute');
+      this.broadcastLocalSnapshot();
+      if (this.onToast) this.onToast('Auto-Rebalance Dispatched', `${created.id}: ${target.rebalancePlan.originName} → ${target.branchName}`, 'reroute');
+      if (this.onUpdate) this.onUpdate();
+      return { shipment: created };
+    },
+
+    async applyOptimizedRoute(shipmentId, routePlan) {
+      if (this.mode === 'sse') {
+        return this.postJson(`/api/shipments/${encodeURIComponent(shipmentId)}/apply-route`, { routePlan });
+      }
+      const res = DM.AppState.applyOptimizedRoute(shipmentId, { routePlan });
+      DM.AppState.addLog(`<strong>${shipmentId}</strong> route optimized (${res.routePlan.pathLabels.join(' → ')}).`, 'reroute');
+      this.broadcastLocalSnapshot();
+      if (this.onToast) this.onToast(`Route Applied (${shipmentId})`, `${res.routePlan.pathLabels.join(' → ')}`, 'reroute');
+      if (this.onUpdate) this.onUpdate();
+      return res;
+    },
+
+    async submitMemo(memo) {
+      if (this.mode === 'sse') {
+        return this.postJson('/memo', { memo });
+      }
+      const startMs = Date.now();
+      const beforeSnap = typeof DM.computeSdgBreakdown === 'function' ? DM.computeSdgBreakdown(DM.AppState) : null;
+      const decision = DM.interpretMemoOffline(memo, DM.AppState);
+      if (decision.status === 'ignored') {
+        const ignored = {
+          status: 'ignored',
+          provider: 'Ignored',
+          reason: decision.reason || DM.MEMO_IGNORE_REASON,
+          thought: decision.thought,
+          action_taken: decision.action_taken,
+          affected_branches: [],
+          sdg_delta: {},
+          trace: decision.trace || [],
+          meta: {
+            latencyMs: Math.max(1, Date.now() - startMs),
+            matchedRule: decision.matchedRule || 'relevance_guardrail',
+            fallbackReason: 'Rejected locally at supply-chain relevance guardrail.'
+          }
+        };
+        DM.AppState.lastMemoDecision = ignored;
+        this.broadcastLocalSnapshot();
+        if (this.onToast) this.onToast('Memo Ignored', ignored.reason, 'info');
+        if (this.onUpdate) this.onUpdate();
+        return ignored;
+      }
+
+      const exec = decision.execution || { type: 'none' };
+      if (exec.type === 'apply_route' && exec.shipmentId) {
+        DM.AppState.applyOptimizedRoute(exec.shipmentId, { routePlan: exec.routePlan });
+      } else if (exec.type === 'rebalance' && exec.origin && exec.dest) {
+        const created = DM.AppState.addShipment({
+          origin: exec.origin,
+          dest: exec.dest,
+          qty: exec.qty,
+          productType: exec.productType,
+          product: exec.product,
+          skuId: exec.skuId,
+          modeId: exec.modeId,
+          carrier: 'Dunder Fleet Express'
+        });
+        created.alternatePath = exec.alternatePath;
+      } else if (exec.type === 'policy' && exec.patch) {
+        DM.AppState.updatePolicies(exec.patch);
+      }
+      const afterSnap = typeof DM.computeSdgBreakdown === 'function' ? DM.computeSdgBreakdown(DM.AppState) : null;
+      const clean = {
+        status: 'executed',
+        provider: decision.provider || 'Fallback (Rule-based)',
+        thought: decision.thought,
+        action_taken: decision.action_taken,
+        affected_branches: decision.affected_branches || [],
+        sdg_delta: decision.sdg_delta || {},
+        trace: decision.trace || [],
+        meta: {
+          latencyMs: Math.max(1, Date.now() - startMs),
+          matchedRule: decision.matchedRule || 'rule_engine',
+          fallbackReason: 'Local telemetry fallback mode; used deterministic rule-based engine.',
+          sdgComparison: beforeSnap && afterSnap
+            ? {
+                before: {
+                  sdg9: Number(beforeSnap.sdg9.scorePct ?? 0),
+                  sdg12: Number(beforeSnap.sdg12.total ?? 0),
+                  sdg13: Number(beforeSnap.sdg13.totalKg ?? 0)
+                },
+                after: {
+                  sdg9: Number(afterSnap.sdg9.scorePct ?? 0),
+                  sdg12: Number(afterSnap.sdg12.total ?? 0),
+                  sdg13: Number(afterSnap.sdg13.totalKg ?? 0)
+                }
+              }
+            : null
+        }
+      };
+      DM.AppState.lastMemoDecision = clean;
+      DM.AppState.recomputeAlerts();
+      this.broadcastLocalSnapshot();
+      if (this.onToast) this.onToast('CP4 Agent Executed', clean.action_taken, 'reroute');
+      if (this.onUpdate) this.onUpdate();
+      return clean;
     }
   };
 })(window);

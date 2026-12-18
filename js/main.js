@@ -11,6 +11,58 @@
     });
   };
 
+  UI.onRebalanceAlert = (alertKey) => {
+    Telemetry.rebalanceWarehouse(alertKey).catch((err) => {
+      UI.showToast('Rebalance Error', err.message, 'missing');
+    });
+  };
+
+  // CP4 Policy Controls, Route Optimizer & Memo Agent Bindings
+  function readPolicyFormValues() {
+    return {
+      priority: document.getElementById('cp4PolicyPriority').value,
+      maxBudgetPerTransfer: parseInt(document.getElementById('cp4PolicyMaxBudget').value, 10) || 15000,
+      carbonCapKg: parseInt(document.getElementById('cp4PolicyCarbonCap').value, 10) || 120,
+      autoFlagHeartbeat: document.getElementById('cp4PolicyWatchdog').checked,
+      preferPooling: document.getElementById('cp4PolicyPool').checked,
+      criticalVendorGuardrail: document.getElementById('cp4PolicyBackupVendor').checked,
+      autoSimulateUsage: document.getElementById('cp4PolicyAutoBurn').checked
+    };
+  }
+  ['cp4PolicyPriority', 'cp4PolicyMaxBudget', 'cp4PolicyCarbonCap', 'cp4PolicyWatchdog', 'cp4PolicyPool', 'cp4PolicyBackupVendor', 'cp4PolicyAutoBurn'].forEach((id) => {
+    document.getElementById(id).addEventListener('change', () => {
+      Telemetry.updatePolicies(readPolicyFormValues()).catch((err) => {
+        UI.showToast('Policy Error', err.message, 'missing');
+      });
+    });
+  });
+
+  document.getElementById('cp4OptimizerShipSelect').addEventListener('change', () => {
+    UI.renderCp4Preview();
+  });
+
+  document.getElementById('cp4ApplyRouteBtn').addEventListener('click', () => {
+    const shipId = document.getElementById('cp4ApplyRouteBtn').dataset.shipId;
+    if (!shipId) return;
+    Telemetry.applyOptimizedRoute(shipId).catch((err) => {
+      UI.showToast('Optimizer Error', err.message, 'missing');
+    });
+  });
+
+  document.getElementById('cp4MemoForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = document.getElementById('cp4MemoInput');
+    const memo = (input.value || '').trim();
+    try {
+      const res = await Telemetry.submitMemo(memo);
+      if (!res || res.status !== 'ignored') {
+        input.value = '';
+      }
+    } catch (err) {
+      UI.showToast('Agent Error', err.message, 'missing');
+    }
+  });
+
   NetworkMap.onOpenTracking = (shipmentId) => {
     UI.openTrackingDrawer(shipmentId);
   };
@@ -121,6 +173,15 @@
   document.getElementById('closeSdgModalFooterBtn').addEventListener('click', () => UI.closeSdgModal());
   document.getElementById('sdgBreakdownModal').addEventListener('click', (e) => {
     if (e.target.id === 'sdgBreakdownModal') UI.closeSdgModal();
+  });
+
+  document.getElementById('cp4MemoProviderBadge').addEventListener('click', () => {
+    if (DM.AppState.lastMemoDecision) UI.openCp4Modal('provider');
+  });
+  document.getElementById('closeCp4ModalBtn').addEventListener('click', () => UI.closeCp4Modal());
+  document.getElementById('closeCp4ModalFooterBtn').addEventListener('click', () => UI.closeCp4Modal());
+  document.getElementById('cp4DetailModal').addEventListener('click', (e) => {
+    if (e.target.id === 'cp4DetailModal') UI.closeCp4Modal();
   });
 
   document.getElementById('formProductType').addEventListener('change', () => {
@@ -295,10 +356,19 @@
 
   document.getElementById('carbonSwitchGreenerBtn').addEventListener('click', () => {
     const preview = UI.renderPreOrderPreview();
-    if (preview && preview.nextGreenerMode) {
-      document.getElementById('formMode').value = preview.nextGreenerMode.modeId;
+    if (!preview) return;
+    const c = preview.carbonAlert;
+    if (c && c.kind === 'pool' && c.poolShipmentId) {
+      document.getElementById('poolOfferBtn')?.click();
+      return;
+    }
+    const targetModeId = (c && c.greenerModeId) || (preview.nextGreenerMode && preview.nextGreenerMode.modeId);
+    if (targetModeId) {
+      const modeSelect = document.getElementById('formMode');
+      modeSelect.value = targetModeId;
+      const modeLabel = (c && (c.targetLabel || c.greenerLabel)) || (preview.nextGreenerMode && preview.nextGreenerMode.label) || targetModeId;
       UI.renderPreOrderPreview();
-      UI.showToast('Switched Mode', `Selected greener transport: ${preview.nextGreenerMode.label}.`, 'delivered');
+      UI.showToast('Switched Mode', `Selected greener transport: ${modeLabel}.`, 'delivered');
     }
   });
 
@@ -309,10 +379,15 @@
   UI.onPrefillOrder = ({ dest, productType, product, qty }) => {
     syncExpectedDateBounds();
     UI.populateProductDropdowns('formProductType', 'formProduct', productType, product);
-    UI.populateTransportModeDropdown();
-    formOrigin.value = dest === 'central' ? 'hubballi' : 'central';
+    const reqQty = Math.max(1, qty || 25);
+    const skuId = DM.resolveSku ? DM.resolveSku(product, productType) : null;
+    const bestSource = typeof DM.pickBestSurplusOrigin === 'function'
+      ? DM.pickBestSurplusOrigin(dest, skuId, product, reqQty, AppState, AppState.policies)
+      : null;
+    UI.populateTransportModeDropdown(bestSource && bestSource.route ? bestSource.route.modeId : undefined);
+    formOrigin.value = bestSource ? bestSource.originId : (dest === 'central' ? 'mysuru' : 'central');
     formDest.value = dest;
-    document.getElementById('formQty').value = Math.max(1, qty || 25);
+    document.getElementById('formQty').value = reqQty;
     modal.classList.remove('hidden');
     refreshDispatchPreview();
   };
@@ -376,6 +451,7 @@
         deliveryDays: parseInt(document.getElementById('restockDeliveryDays').value, 10) || 2,
         safetyDays: parseInt(document.getElementById('restockSafetyDays').value, 10) || 2
       });
+      UI.flashInlineFeedback('restockSaveFeedback', '✓ Stock count saved');
     } catch (err) {
       UI.showToast('Restock Error', err.message, 'missing');
     }
@@ -393,6 +469,7 @@
         return;
       }
       await Telemetry.logRestockUsage(restockId, qtyUsed);
+      UI.flashInlineFeedback('usageSaveFeedback', `✓ Logged ${qtyUsed} units usage (stock preserved)`);
     } catch (err) {
       UI.showToast('Usage Error', err.message, 'missing');
     }
@@ -403,6 +480,7 @@
       closeModal();
       closeUpdateModal();
       UI.closeSdgModal();
+      UI.closeCp4Modal();
       UI.closeTrackingDrawer();
       NetworkMap.closeInspector();
       if (NetworkMap.isMaximized) {
@@ -430,7 +508,7 @@
 
   // Initial Boot
   if (AppState.logs.length === 0) {
-    AppState.addLog('Command Center initialized (SQLite shipments.db + 3s Auto-Refresh).', 'info');
+    AppState.addLog('Command Center ready (3s refresh).', 'info');
     AppState.addLog('ALERT: <strong>DM-103</strong> missing telemetry detected between Mangaluru & Hubballi.', 'missing');
     AppState.addLog('<strong>DM-102</strong> delayed en route to Kalaburagi (+45m supplier lag).', 'delay');
   }

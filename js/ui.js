@@ -160,10 +160,12 @@
       }
 
       if (alertBox && alertMsg) {
-        if (preview.carbonAlert) {
+        const c = preview.carbonAlert;
+        const savedKg = c ? Number(c.savedKg || 0) : 0;
+        const altLabel = c ? (c.targetLabel || c.greenerLabel || c.mode_label || c.name || 'Greener Option') : '';
+        if (c && savedKg > 0) {
           alertBox.classList.remove('hidden');
-          const c = preview.carbonAlert;
-          alertMsg.innerHTML = `Dispatching now via <b>${preview.mode.label}</b> emits <b class="text-amber-300">+${c.penaltyKg} kg CO₂</b> compared to <b>${c.greenerLabel}</b> (which saves <b class="text-green-400">${c.savedKg} kg CO₂</b>).`;
+          alertMsg.innerHTML = `Dispatching now via <b>${preview.mode.label}</b> emits <b class="text-amber-300">+${c.penaltyKg} kg CO₂</b> compared to <b>${altLabel}</b> (which saves <b class="text-green-400">${savedKg} kg CO₂</b>).`;
         } else {
           alertBox.classList.add('hidden');
         }
@@ -189,7 +191,18 @@
         .join('');
     },
 
+    lastToastSig: '',
+    lastToastAt: 0,
+
     showToast(title, message, type = 'info') {
+      const sig = `${type}|${title}|${message}`;
+      const now = Date.now();
+      if (sig === this.lastToastSig && now - this.lastToastAt < 1500) {
+        return;
+      }
+      this.lastToastSig = sig;
+      this.lastToastAt = now;
+
       const container = document.getElementById('toastContainer');
       const toast = document.createElement('div');
       toast.className = `toast-enter pointer-events-auto bg-slate-800 border ${TOAST_BORDERS[type] || TOAST_BORDERS.info} rounded-xl p-3 shadow-2xl text-xs`;
@@ -514,8 +527,9 @@
               ? `<span class="text-red-400 font-semibold">TIMEOUT (${hbAgeSec}s)</span>`
               : `<span class="text-blue-400">${s.lat}, ${s.lng} · ${s.speedKmh} km/h</span>`;
 
+          const isSelected = DM.AppState.selectedShipmentId === s.id;
           return `
-            <tr class="hover:bg-slate-700/40 transition">
+            <tr data-shipment-row="${s.id}" class="${isSelected ? 'bg-blue-500/10 ring-1 ring-inset ring-blue-500/40' : 'hover:bg-slate-700/40'} transition">
               <td class="py-3 px-3 font-mono tabular-nums font-bold text-white whitespace-nowrap">${s.id}</td>
               <td class="py-3 px-3 text-slate-300 whitespace-nowrap">${s.productType || 'Electronics'}</td>
               <td class="py-3 px-3 text-white font-medium whitespace-nowrap">
@@ -651,14 +665,18 @@
         return true;
       });
 
-      const actionCount = branchFiltered.filter(
-        (r) => Boolean(r.speedUpShipmentId) || Number(r.suggestedOrderQty || 0) > 0
-      ).length;
+      const actionCount = typeof DM.getActionNeededRestockItems === 'function'
+        ? DM.getActionNeededRestockItems(branchFiltered).length
+        : branchFiltered.filter(
+            (r) => Boolean(r.speedUpShipmentId) || Number(r.suggestedOrderQty || 0) > 0
+          ).length;
 
       let items = this.restockActionOnly
-        ? branchFiltered.filter(
-            (r) => Boolean(r.speedUpShipmentId) || Number(r.suggestedOrderQty || 0) > 0
-          )
+        ? (typeof DM.getActionNeededRestockItems === 'function'
+            ? DM.getActionNeededRestockItems(branchFiltered)
+            : branchFiltered.filter(
+                (r) => Boolean(r.speedUpShipmentId) || Number(r.suggestedOrderQty || 0) > 0
+              ))
         : branchFiltered;
 
       items.sort((a, b) => {
@@ -713,6 +731,10 @@
                   ? `<button data-order-branch="${r.branchId}" data-order-type="${r.productType}" data-order-product="${r.product}" data-order-qty="${r.suggestedOrderQty}" class="order-restock-btn px-2 py-1 rounded bg-blue-500/20 hover:bg-blue-500/35 border border-blue-500/40 text-blue-200 text-[10px] font-semibold transition">Order ${r.suggestedOrderQty}</button>`
                   : `<span class="text-[10px] text-green-400">OK</span>`;
 
+              const recHtml = isUrgent
+                ? `Speed up · <button type="button" data-inspect-ship="${r.speedUpShipmentId}" title="Inspect ${r.speedUpShipmentId} on Ledger &amp; Map" class="restock-ship-link font-mono font-bold underline decoration-dotted text-white hover:text-blue-300 transition">${r.speedUpShipmentId}</button> · ETA <span class="font-mono">${r.speedUpShipmentEta || 'Pending'}</span>`
+                : r.recommendation;
+
               return `
                 <tr class="hover:bg-slate-700/30 transition">
                   <td class="py-2 px-3 text-slate-200 whitespace-nowrap">${branchName}</td>
@@ -727,7 +749,7 @@
                   <td class="py-2 px-3 font-mono tabular-nums whitespace-nowrap ${daysLeftClass}">${daysLeftDisplay}</td>
                   <td class="py-2 px-3 font-mono tabular-nums ${r.daysUntilRunout !== null && r.daysUntilRunout <= r.deliveryDays ? 'text-red-400 font-semibold' : 'text-slate-300'}">${r.runOutDate}</td>
                   <td class="py-2 px-3 whitespace-nowrap">
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold border ${recClass}">${r.recommendation}</span>
+                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${recClass}">${recHtml}</span>
                   </td>
                   <td class="py-2 px-3 text-right whitespace-nowrap">${actionBtn}</td>
                 </tr>
@@ -761,6 +783,25 @@
         });
       });
 
+      tbody.querySelectorAll('.restock-ship-link').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const shipId = btn.dataset.inspectShip;
+          if (!shipId) return;
+          if (this.activeCheckpointView !== 'all' && this.activeCheckpointView !== 'cp1') {
+            this.setCheckpointView('all');
+          }
+          DM.AppState.filter = 'All';
+          this.renderFilterBar();
+          this.openTrackingDrawer(shipId);
+          this.renderTable();
+          const row = document.querySelector(`#shipmentTableBody [data-shipment-row="${shipId}"]`);
+          if (row && typeof row.scrollIntoView === 'function') {
+            row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+        });
+      });
+
       const activeId = typeof document !== 'undefined' && document.activeElement ? document.activeElement.id : '';
       const isTypingRestock = ['restockStockInput', 'restockDeliveryDays', 'restockSafetyDays'].includes(activeId);
       this.syncRestockForms('restock', !isTypingRestock);
@@ -788,19 +829,31 @@
         if (typeof va === 'string' && typeof vb === 'string') {
           return va.localeCompare(vb) * dirMult;
         }
-        const diff = Number(va || 0) - Number(vb || 0);
+        const na = va === null || va === undefined ? -1 : Number(va);
+        const nb = vb === null || vb === undefined ? -1 : Number(vb);
+        const diff = na - nb;
         if (diff !== 0) return diff * dirMult;
         return String(a.name).localeCompare(String(b.name));
       });
 
       const criticalList = rawList.filter((s) => s.trustTier === 'Critical Risk');
-      const rankedTrusted = [...rawList]
-        .filter((s) => s.trustTier !== 'Critical Risk')
-        .sort((a, b) => b.reliabilityScore - a.reliabilityScore || b.onTimeRatePct - a.onTimeRatePct);
-      const bestBackup = rankedTrusted[0] || null;
+      const bestBackup = typeof DM.pickRecommendedBackupVendor === 'function'
+        ? DM.pickRecommendedBackupVendor(rawList)
+        : null;
+      const formatOnTimeSummary = (sup) => {
+        if (sup.onTimeRatePct === null || sup.onTimeRatePct === undefined) {
+          return 'In Transit (0 completed)';
+        }
+        const denom = sup.completedShipments || sup.totalShipments;
+        return `${sup.onTimeRatePct}% on-time (${sup.deliveredOnTime}/${denom})`;
+      };
 
       if (criticalList.length > 0 && bestBackup) {
-        const worst = criticalList[0];
+        const worst = [...criticalList].sort(
+          (a, b) =>
+            a.reliabilityScore - b.reliabilityScore ||
+            b.missingAnomalyCount - a.missingAnomalyCount
+        )[0];
         const affected = (DM.AppState.shipments || []).find(
           (sh) => sh.carrier === worst.name && sh.status !== 'Delivered'
         );
@@ -813,7 +866,7 @@
             <div class="text-[10px] font-bold uppercase tracking-wider text-red-300">Recommended Backup Vendor Alert</div>
             <div class="text-slate-200 mt-0.5">
               <strong class="text-red-300">${worst.name}</strong> dropped to <span class="font-mono font-bold text-red-400">${worst.reliabilityScore}/100 (Critical Risk)</span>.
-              Recommended Backup Vendor: <strong class="text-green-400">${bestBackup.name}</strong> (<span class="font-mono text-green-300">${bestBackup.reliabilityScore}/100 · ${bestBackup.trustTier}</span>).
+              Recommended Backup Vendor: <strong class="text-green-400">${bestBackup.name}</strong> (<span class="font-mono text-green-300">${bestBackup.reliabilityScore}/100 · ${bestBackup.trustTier} · ${formatOnTimeSummary(bestBackup)} · ${bestBackup.avgDelayHrs}h avg delay</span>).
             </div>
           </div>
           ${rerouteBtn}
@@ -832,7 +885,7 @@
           <div>
             <div class="text-[10px] font-bold uppercase tracking-wider text-green-300">Recommended Backup Vendor Status</div>
             <div class="text-slate-200 mt-0.5">
-              No Critical Risk carriers detected. Top standby carrier: <strong class="text-green-400">${bestBackup.name}</strong> (<span class="font-mono text-green-300">${bestBackup.reliabilityScore}/100 · ${bestBackup.trustTier}</span>).
+              No Critical Risk carriers detected. Top standby carrier: <strong class="text-green-400">${bestBackup.name}</strong> (<span class="font-mono text-green-300">${bestBackup.reliabilityScore}/100 · ${bestBackup.trustTier} · ${formatOnTimeSummary(bestBackup)} · ${bestBackup.avgDelayHrs}h avg delay</span>).
             </div>
           </div>
         `;
@@ -853,11 +906,24 @@
                   : sup.reliabilityScore >= 60
                     ? '#f59e0b'
                     : '#ef4444';
+              let onTimeHtml = '';
+              if (sup.onTimeRatePct === null || sup.onTimeRatePct === undefined) {
+                onTimeHtml = `<span class="text-slate-400 font-medium">In Transit</span> <span class="text-[10px] text-slate-500">(${sup.totalShipments} active)</span>`;
+              } else {
+                const denom = sup.completedShipments || sup.totalShipments;
+                const onTimeCls =
+                  sup.onTimeRatePct >= 85
+                    ? 'text-green-400 font-semibold'
+                    : sup.onTimeRatePct >= 60
+                      ? 'text-amber-300 font-semibold'
+                      : 'text-red-400 font-semibold';
+                onTimeHtml = `<span class="${onTimeCls}">${sup.onTimeRatePct}%</span> <span class="text-[10px] text-slate-400">(${sup.deliveredOnTime}/${denom})</span>`;
+              }
               return `
                 <tr class="hover:bg-slate-700/30 transition">
                   <td class="py-2.5 px-3 font-semibold text-white whitespace-nowrap">${sup.name}</td>
                   <td class="py-2.5 px-3 font-mono tabular-nums text-slate-200">${sup.totalShipments}</td>
-                  <td class="py-2.5 px-3 font-mono tabular-nums text-slate-200">${sup.onTimeRatePct}% <span class="text-[10px] text-slate-400">(${sup.deliveredOnTime}/${sup.totalShipments})</span></td>
+                  <td class="py-2.5 px-3 font-mono tabular-nums">${onTimeHtml}</td>
                   <td class="py-2.5 px-3 font-mono tabular-nums ${sup.avgDelayHrs > 0 ? 'text-amber-300 font-semibold' : 'text-slate-300'}">${sup.avgDelayHrs} hrs</td>
                   <td class="py-2.5 px-3 font-mono tabular-nums ${sup.missingAnomalyCount > 0 ? 'text-red-400 font-bold' : 'text-slate-300'}">${sup.missingAnomalyCount}</td>
                   <td class="py-2.5 px-3 min-w-[160px]">
@@ -1202,6 +1268,7 @@
       this.renderTrackingDrawer();
       this.renderSdgModal();
       this.renderCp4Preview();
+      this.renderCp4Modal();
     },
 
     activeCheckpointView: 'all',
@@ -1240,33 +1307,623 @@
       }
     },
 
+    flashInlineFeedback(elId, message) {
+      const el = document.getElementById(elId);
+      if (!el) return;
+      el.textContent = `${message} (${DM.formatTime()})`;
+      el.classList.remove('hidden');
+      clearTimeout(el._hideTimer);
+      el._hideTimer = setTimeout(() => {
+        el.classList.add('hidden');
+      }, 3200);
+    },
+
+    onRebalanceAlert: null,
+    onApplyOptimizedRoute: null,
+
     renderCp4Preview() {
       const el = document.getElementById('cp4AgentSummary');
-      if (!el) return;
+      const alertsBox = document.getElementById('cp4WarehouseAlertsBox');
+      const optShipSel = document.getElementById('cp4OptimizerShipSelect');
+      const optDetailsEl = document.getElementById('cp4RouteOptDetails');
+      const optBtn = document.getElementById('cp4ApplyRouteBtn');
+      const memoCard = document.getElementById('cp4MemoDecisionCard');
+      const memoProv = document.getElementById('cp4MemoProviderBadge');
+
+      const policies = DM.AppState.policies || (DM.DEFAULT_POLICIES || {});
+      const activeId = typeof document !== 'undefined' && document.activeElement ? document.activeElement.id : '';
+
+      const pSel = document.getElementById('cp4PolicyPriority');
+      const pBud = document.getElementById('cp4PolicyMaxBudget');
+      const pCap = document.getElementById('cp4PolicyCarbonCap');
+      const pWd = document.getElementById('cp4PolicyWatchdog');
+      const pPool = document.getElementById('cp4PolicyPool');
+      const pVend = document.getElementById('cp4PolicyBackupVendor');
+      const pBurn = document.getElementById('cp4PolicyAutoBurn');
+      if (pSel && activeId !== 'cp4PolicyPriority') pSel.value = policies.priority || 'carbon';
+      if (pBud && activeId !== 'cp4PolicyMaxBudget') pBud.value = policies.maxBudgetPerTransfer ?? 15000;
+      if (pCap && activeId !== 'cp4PolicyCarbonCap') pCap.value = policies.carbonCapKg ?? 120;
+      if (pWd) pWd.checked = policies.autoFlagHeartbeat !== false;
+      if (pPool) pPool.checked = policies.preferPooling !== false;
+      if (pVend) pVend.checked = policies.criticalVendorGuardrail !== false;
+      if (pBurn) pBurn.checked = Boolean(policies.autoSimulateUsage);
+
+      const actionNeededList = typeof DM.getActionNeededRestockItems === 'function'
+        ? DM.getActionNeededRestockItems(DM.AppState.restockItems || [])
+        : (DM.AppState.restockItems || []).filter((r) => Boolean(r.speedUpShipmentId) || Number(r.suggestedOrderQty || 0) > 0);
+
       const anomalies = (DM.AppState.shipments || []).filter(
         (s) => s.status === 'Missing Anomaly' || s.status === 'Delayed'
       ).length;
-      const urgentSkus = (DM.AppState.restockItems || []).filter(
-        (r) => Boolean(r.speedUpShipmentId) || Number(r.suggestedOrderQty || 0) > 0
-      ).length;
+      const urgentSkus = actionNeededList.length;
       const criticalSuppliers = (DM.AppState.suppliers || []).filter(
         (sup) => sup.trustTier === 'Critical Risk'
       ).length;
 
-      el.innerHTML = `
-        <div class="bg-slate-800/80 border border-slate-700 rounded-lg p-2.5 text-center">
-          <div class="text-[10px] text-slate-400">Shipments Flagged</div>
-          <div class="text-base font-bold font-mono tabular-nums ${anomalies > 0 ? 'text-red-400' : 'text-green-400'} mt-0.5">${anomalies}</div>
-        </div>
-        <div class="bg-slate-800/80 border border-slate-700 rounded-lg p-2.5 text-center">
-          <div class="text-[10px] text-slate-400">Restock Alerts</div>
-          <div class="text-base font-bold font-mono tabular-nums ${urgentSkus > 0 ? 'text-amber-300' : 'text-green-400'} mt-0.5">${urgentSkus}</div>
-        </div>
-        <div class="bg-slate-800/80 border border-slate-700 rounded-lg p-2.5 text-center">
-          <div class="text-[10px] text-slate-400">Critical Vendors</div>
-          <div class="text-base font-bold font-mono tabular-nums ${criticalSuppliers > 0 ? 'text-red-400' : 'text-green-400'} mt-0.5">${criticalSuppliers}</div>
-        </div>
-      `;
+      if (el) {
+        el.innerHTML = `
+          <button type="button" data-cp4-kpi="flagged" class="group cursor-pointer bg-slate-800/80 hover:bg-slate-800 border border-slate-700 hover:border-red-500/60 hover:shadow-lg hover:shadow-red-950/30 rounded-lg p-2.5 text-center transition">
+            <div class="text-[10px] text-slate-400">Shipments Flagged</div>
+            <div class="text-base font-bold font-mono tabular-nums ${anomalies > 0 ? 'text-red-400' : 'text-green-400'} mt-0.5">${anomalies}</div>
+            <div class="text-[9px] text-slate-500 opacity-75 group-hover:opacity-100 group-hover:text-blue-300 transition mt-0.5">Click for details</div>
+          </button>
+          <button type="button" data-cp4-kpi="restock" class="group cursor-pointer bg-slate-800/80 hover:bg-slate-800 border border-slate-700 hover:border-amber-500/60 hover:shadow-lg hover:shadow-amber-950/30 rounded-lg p-2.5 text-center transition">
+            <div class="text-[10px] text-slate-400">Restock Alerts</div>
+            <div class="text-base font-bold font-mono tabular-nums ${urgentSkus > 0 ? 'text-amber-300' : 'text-green-400'} mt-0.5">${urgentSkus}</div>
+            <div class="text-[9px] text-slate-500 opacity-75 group-hover:opacity-100 group-hover:text-blue-300 transition mt-0.5">Click for details</div>
+          </button>
+          <button type="button" data-cp4-kpi="vendors" class="group cursor-pointer bg-slate-800/80 hover:bg-slate-800 border border-slate-700 hover:border-purple-500/60 hover:shadow-lg hover:shadow-purple-950/30 rounded-lg p-2.5 text-center transition">
+            <div class="text-[10px] text-slate-400">Critical Vendors</div>
+            <div class="text-base font-bold font-mono tabular-nums ${criticalSuppliers > 0 ? 'text-red-400' : 'text-green-400'} mt-0.5">${criticalSuppliers}</div>
+            <div class="text-[9px] text-slate-500 opacity-75 group-hover:opacity-100 group-hover:text-blue-300 transition mt-0.5">Click for details</div>
+          </button>
+        `;
+        el.querySelectorAll('[data-cp4-kpi]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            this.openCp4Modal(btn.dataset.cp4Kpi);
+          });
+        });
+      }
+
+      if (alertsBox) {
+        const invAlerts = Array.isArray(DM.AppState.inventoryAlerts) && DM.AppState.inventoryAlerts.length > 0
+          ? DM.AppState.inventoryAlerts
+          : typeof DM.computeInventoryAlerts === 'function'
+            ? DM.computeInventoryAlerts(DM.AppState, policies)
+            : [];
+        alertsBox.innerHTML = invAlerts.length
+          ? invAlerts
+              .map((a) => {
+                const plan = a.rebalancePlan;
+                const planText = plan
+                  ? `From <b>${plan.originName}</b> (+${plan.surplusReams} surplus) via <span class="font-mono">${plan.route.pathLabels.join('→')}</span>`
+                  : '<span class="text-red-300">No source with safety surplus</span>';
+                return `
+                  <div class="bg-slate-800/80 border ${a.severity === 'critical' ? 'border-red-500/40' : 'border-amber-500/40'} rounded p-2 flex items-center justify-between gap-2 text-[11px]">
+                    <div class="min-w-0">
+                      <div class="font-semibold text-white truncate">${a.branchName} · ${a.product}</div>
+                      <div class="text-[10px] text-slate-300">${a.daysUntilRunout ?? 0}d left · ${planText}</div>
+                    </div>
+                    ${
+                      plan
+                        ? `<button type="button" data-rebalance-key="${a.alertKey}" class="cp4-rebalance-btn px-2 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-semibold transition shrink-0">Auto-Rebalance</button>`
+                        : ''
+                    }
+                  </div>
+                `;
+              })
+              .join('')
+          : '<div class="text-[11px] text-green-400 bg-green-500/10 border border-green-500/30 rounded p-2.5 text-center font-medium">All branch SKU buffers healthy under current policies.</div>';
+
+        alertsBox.querySelectorAll('.cp4-rebalance-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            if (typeof this.onRebalanceAlert === 'function') {
+              this.onRebalanceAlert(btn.dataset.rebalanceKey);
+            }
+          });
+        });
+      }
+
+      if (optShipSel && optDetailsEl && optBtn) {
+        const activeShips = (DM.AppState.shipments || []).filter((s) => s.status !== 'Delivered');
+        const prevVal = optShipSel.value;
+        optShipSel.innerHTML = activeShips
+          .map((s) => `<option value="${s.id}">${s.id} (${s.status})</option>`)
+          .join('');
+        if (prevVal && activeShips.some((s) => s.id === prevVal)) {
+          optShipSel.value = prevVal;
+        } else {
+          const priorityShip = activeShips.find((s) => s.status === 'Missing Anomaly' || s.status === 'Delayed') || activeShips[0];
+          if (priorityShip) optShipSel.value = priorityShip.id;
+        }
+
+        const chosen = activeShips.find((s) => s.id === optShipSel.value);
+        const plan = chosen && typeof DM.optimizeRoute === 'function'
+          ? DM.optimizeRoute(chosen.origin, chosen.dest, chosen.qty, DM.AppState, policies, chosen)
+          : null;
+        if (chosen && plan) {
+          optDetailsEl.innerHTML = `
+            <div class="flex justify-between"><span>Shortest Path:</span><span class="font-mono font-bold text-purple-300">${plan.pathLabels.join(' → ')}</span></div>
+            <div class="flex justify-between"><span>Recommended Mode:</span><span class="text-white font-semibold">${plan.modeLabel}${plan.pooledWithId ? ` (Pool ${plan.pooledWithId})` : ''}</span></div>
+            <div class="flex justify-between"><span>Distance / Cost:</span><span class="font-mono text-slate-300">${plan.distanceKm} km · ₹${plan.costInr}</span></div>
+            <div class="flex justify-between"><span>Savings vs Baseline:</span><span class="font-mono font-semibold text-green-400">${plan.deltaCo2Kg >= 0 ? '+' : ''}${plan.deltaCo2Kg} kg CO₂ · ${plan.deltaEtaMins >= 0 ? '-' : '+'}${Math.abs(plan.deltaEtaMins)}m ETA</span></div>
+          `;
+          optBtn.disabled = false;
+          optBtn.dataset.shipId = chosen.id;
+        } else {
+          optDetailsEl.innerHTML = '<div class="text-slate-400">No active shipment available for route optimization.</div>';
+          optBtn.disabled = true;
+        }
+      }
+
+      if (memoCard) {
+        const dec = DM.AppState.lastMemoDecision;
+        const esc = (v) =>
+          String(v ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+        if (dec) {
+          memoCard.classList.remove('hidden');
+          const isIgnored = dec.status === 'ignored' || dec.provider === 'Ignored';
+          const providerLabel = isIgnored ? 'Ignored' : (dec.provider || 'Fallback (Rule-based)');
+          const badgeStyleMap = {
+            Gemini: 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300',
+            Groq: 'bg-purple-500/15 border-purple-500/40 text-purple-300',
+            'Fallback (Rule-based)': 'bg-blue-500/15 border-blue-500/40 text-blue-300',
+            Ignored: 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+          };
+          const badgeCls = badgeStyleMap[providerLabel] || 'bg-slate-900 border-slate-700 text-slate-300';
+          if (memoProv) {
+            memoProv.textContent = providerLabel;
+            memoProv.className = `px-2 py-0.5 rounded border text-[10px] font-mono cursor-pointer hover:brightness-125 transition ${badgeCls}`;
+          }
+          if (isIgnored) {
+            memoCard.innerHTML = `
+              <div class="flex items-center justify-between gap-2 text-[10px]">
+                <span class="uppercase font-bold text-amber-300 tracking-wider">Memo Rejected · No Action Taken</span>
+                <button type="button" id="cp4CardProviderBtn" title="Inspect execution latency &amp; guardrail reason" class="px-2 py-0.5 rounded border font-mono cursor-pointer hover:brightness-125 transition ${badgeCls}">${esc(providerLabel)}</button>
+              </div>
+              <div><span class="text-slate-400 font-semibold">status:</span> <span class="font-mono text-amber-300">ignored</span></div>
+              <div><span class="text-slate-400 font-semibold">reason:</span> <span class="text-slate-200">${esc(dec.reason || DM.MEMO_IGNORE_REASON)}</span></div>
+              <div class="text-[10px] text-slate-400 bg-slate-900 rounded p-1.5 border border-slate-700">Zero shipments, orders, policies, or audit logs were modified.</div>
+            `;
+          } else {
+            const branchesHtml = (dec.affected_branches || []).length
+              ? (dec.affected_branches || [])
+                  .map(
+                    (b) =>
+                      `<button type="button" data-cp4-branch="${esc(b)}" title="Inspect ${esc(b)} snapshot &amp; focus map" class="cp4-branch-pill px-1.5 py-0.5 rounded bg-slate-900 hover:bg-blue-500/20 border border-slate-700 hover:border-blue-400 font-mono text-[10px] text-blue-300 cursor-pointer transition">${esc(b)}</button>`
+                  )
+                  .join('')
+              : '<span class="text-slate-400">none</span>';
+            memoCard.innerHTML = `
+              <div class="flex items-center justify-between gap-2 text-[10px]">
+                <span class="uppercase font-bold text-purple-300 tracking-wider">Agent Decision JSON</span>
+                <button type="button" id="cp4CardProviderBtn" title="Inspect provider latency, rule &amp; fallback trace" class="px-2 py-0.5 rounded border font-mono cursor-pointer hover:brightness-125 transition ${badgeCls}">${esc(providerLabel)}</button>
+              </div>
+              <div><span class="text-slate-400 font-semibold">thought:</span> <span class="text-slate-200">${esc(dec.thought)}</span></div>
+              <div><span class="text-slate-400 font-semibold">action_taken:</span> <span class="text-green-300 font-semibold">${esc(dec.action_taken)}</span></div>
+              <div class="flex flex-wrap items-center gap-1 pt-0.5"><span class="text-slate-400 font-semibold">affected_branches:</span> ${branchesHtml}</div>
+              <button type="button" id="cp4SdgDeltaBtn" title="Inspect baseline vs post-action SDG breakdown" class="w-full text-left font-mono text-[10px] text-amber-300 bg-slate-900 hover:bg-slate-900/70 rounded p-1.5 border border-slate-700 hover:border-amber-400/60 cursor-pointer transition flex items-center justify-between gap-2">
+                <span class="truncate">sdg_delta: ${esc(JSON.stringify(dec.sdg_delta || {}))}</span>
+                <span class="text-[9px] text-slate-400 shrink-0">ⓘ Before / After</span>
+              </button>
+            `;
+          }
+          const provBtn = document.getElementById('cp4CardProviderBtn');
+          if (provBtn) {
+            provBtn.addEventListener('click', () => this.openCp4Modal('provider'));
+          }
+          memoCard.querySelectorAll('.cp4-branch-pill').forEach((pill) => {
+            pill.addEventListener('click', () => this.openCp4Modal('branch', pill.dataset.cp4Branch));
+          });
+          const sdgBtn = document.getElementById('cp4SdgDeltaBtn');
+          if (sdgBtn) {
+            sdgBtn.addEventListener('click', () => this.openCp4Modal('sdg_delta'));
+          }
+        } else {
+          memoCard.classList.add('hidden');
+          memoCard.innerHTML = '';
+        }
+      }
+    },
+
+    activeCp4Modal: null,
+
+    openCp4Modal(kind, payload = null) {
+      this.activeCp4Modal = { kind, payload };
+      const modal = document.getElementById('cp4DetailModal');
+      if (modal) modal.classList.remove('hidden');
+      this.renderCp4Modal();
+    },
+
+    closeCp4Modal() {
+      this.activeCp4Modal = null;
+      const modal = document.getElementById('cp4DetailModal');
+      if (modal) modal.classList.add('hidden');
+    },
+
+    renderCp4Modal() {
+      const stateModal = this.activeCp4Modal;
+      const modal = document.getElementById('cp4DetailModal');
+      if (!stateModal || !modal || modal.classList.contains('hidden')) return;
+
+      const badgeEl = document.getElementById('cp4ModalBadge');
+      const titleEl = document.getElementById('cp4ModalTitle');
+      const subEl = document.getElementById('cp4ModalSubtitle');
+      const bodyEl = document.getElementById('cp4ModalBody');
+      if (!badgeEl || !titleEl || !subEl || !bodyEl) return;
+
+      const esc = (v) =>
+        String(v ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+
+      const { kind, payload } = stateModal;
+      const nodes = DM.AppState.nodes || {};
+      const policies = DM.AppState.policies || (DM.DEFAULT_POLICIES || {});
+      const shipments = DM.AppState.shipments || [];
+      const suppliers = DM.AppState.suppliers || [];
+
+      if (kind === 'flagged') {
+        const flagged = shipments.filter(
+          (s) => s.status === 'Missing Anomaly' || s.status === 'Delayed'
+        );
+        badgeEl.textContent = 'Shipments Flagged';
+        badgeEl.className = 'px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded border bg-red-500/20 text-red-300 border-red-500/40';
+        titleEl.textContent = `Flagged Shipments (${flagged.length})`;
+        subEl.textContent = 'Delayed and Missing Anomaly shipments queued for route optimization';
+        bodyEl.innerHTML = flagged.length
+          ? flagged
+              .map((s) => {
+                const st = DM.STATUS_STYLES[s.status] || DM.STATUS_STYLES['In Transit'];
+                const origName = nodes[s.origin]?.name || s.origin;
+                const destName = nodes[s.dest]?.name || s.dest;
+                const timeoutTxt = s.heartbeatLost
+                  ? 'GPS Watchdog Timeout (>12s)'
+                  : s.eta || 'Pending';
+                return `
+                  <div class="bg-slate-900 border border-slate-700 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
+                    <div class="space-y-1 min-w-0">
+                      <div class="flex items-center gap-2 flex-wrap">
+                        <span class="font-mono font-bold text-white">${esc(s.id)}</span>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold border ${st.bg} ${st.text} ${st.border}">${esc(s.status)}</span>
+                        <span class="text-[11px] text-slate-300">${esc(s.carrier)}</span>
+                      </div>
+                      <div class="text-[11px] text-slate-300">${esc(origName)} → ${esc(destName)} · <span class="text-amber-300 font-mono">${esc(timeoutTxt)}</span></div>
+                    </div>
+                    <button type="button" data-load-opt-id="${esc(s.id)}" class="cp4-load-opt-btn px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-semibold transition shrink-0">
+                      Reroute
+                    </button>
+                  </div>
+                `;
+              })
+              .join('')
+          : '<div class="bg-green-500/10 border border-green-500/30 rounded-xl p-4 text-center text-green-300 font-medium">Zero flagged or delayed shipments right now.</div>';
+
+        bodyEl.querySelectorAll('.cp4-load-opt-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const shipId = btn.dataset.loadOptId;
+            this.closeCp4Modal();
+            const sel = document.getElementById('cp4OptimizerShipSelect');
+            if (sel) {
+              sel.value = shipId;
+              this.renderCp4Preview();
+              sel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              sel.focus();
+            }
+            this.showToast('Loaded in Optimizer', `${shipId} selected in Shortest-Path Route Optimizer.`, 'reroute');
+          });
+        });
+        return;
+      }
+
+      if (kind === 'restock') {
+        const actionItems = typeof DM.getActionNeededRestockItems === 'function'
+          ? DM.getActionNeededRestockItems(DM.AppState.restockItems || [])
+          : [];
+        const invAlerts = typeof DM.computeInventoryAlerts === 'function'
+          ? DM.computeInventoryAlerts(DM.AppState, policies)
+          : [];
+        const alertByKey = new Map(invAlerts.map((a) => [a.alertKey, a]));
+
+        badgeEl.textContent = 'Restock Alerts';
+        badgeEl.className = 'px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded border bg-amber-500/20 text-amber-300 border-amber-500/40';
+        titleEl.textContent = `Critical Restock Alerts (${actionItems.length})`;
+        subEl.textContent = 'Branch × SKU items approaching run-out within Lead + Safety buffer';
+
+        bodyEl.innerHTML = actionItems.length
+          ? actionItems
+              .map((item) => {
+                const key = `${item.branchId}:${item.skuId || item.product}`;
+                const alertObj = alertByKey.get(key);
+                const plan = alertObj?.rebalancePlan || (
+                  typeof DM.findSurplusSourceForBranch === 'function'
+                    ? DM.findSurplusSourceForBranch(item.branchId, item.skuId, Math.max(1, item.suggestedOrderQty || 50), DM.AppState, policies)
+                    : null
+                );
+                const daysLeft = item.daysUntilRunout != null ? `${item.daysUntilRunout}d` : '—';
+                const recText = plan
+                  ? `Surplus source: <strong class="text-green-300">${esc(plan.originName)}</strong> (+${plan.surplusReams} reams free · ${esc(plan.route.modeLabel)})`
+                  : item.speedUpShipmentId
+                    ? `Inbound <span class="font-mono text-amber-300">${esc(item.speedUpShipmentId)}</span> arriving — expedite or order +${item.suggestedOrderQty || 0}`
+                    : '<span class="text-slate-400">No branch with surplus above safety buffer</span>';
+                const actionBtn = plan && alertObj
+                  ? `<button type="button" data-modal-rebalance="${esc(alertObj.alertKey)}" class="cp4-modal-rebalance-btn px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold transition shrink-0">Rebalance</button>`
+                  : `<button type="button" data-modal-order-branch="${esc(item.branchId)}" data-modal-order-type="${esc(item.productType)}" data-modal-order-prod="${esc(item.product)}" data-modal-order-qty="${Math.max(25, Number(item.suggestedOrderQty || 50))}" class="cp4-modal-order-btn px-3 py-1.5 rounded-lg bg-amber-600/30 hover:bg-amber-600/50 border border-amber-500/40 text-amber-200 text-[11px] font-semibold transition shrink-0">Order</button>`;
+                return `
+                  <div class="bg-slate-900 border border-slate-700 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
+                    <div class="space-y-1 min-w-0">
+                      <div class="font-semibold text-white">${esc(item.branchName)} · ${esc(item.product)}</div>
+                      <div class="text-[11px] text-slate-300 font-mono tabular-nums">Stock on hand: <span class="text-white font-bold">${item.stockOnHand}</span> · Days left: <span class="${Number(item.daysUntilRunout) <= 2 ? 'text-red-400 font-bold' : 'text-amber-300 font-bold'}">${daysLeft}</span></div>
+                      <div class="text-[11px] text-slate-300">${recText}</div>
+                    </div>
+                    ${actionBtn}
+                  </div>
+                `;
+              })
+              .join('')
+          : '<div class="bg-green-500/10 border border-green-500/30 rounded-xl p-4 text-center text-green-300 font-medium">All branch SKU buffers are healthy.</div>';
+
+        bodyEl.querySelectorAll('.cp4-modal-rebalance-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            if (typeof this.onRebalanceAlert === 'function') {
+              this.onRebalanceAlert(btn.dataset.modalRebalance);
+            }
+          });
+        });
+        bodyEl.querySelectorAll('.cp4-modal-order-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            this.closeCp4Modal();
+            if (typeof this.onPrefillOrder === 'function') {
+              this.onPrefillOrder({
+                dest: btn.dataset.modalOrderBranch,
+                productType: btn.dataset.modalOrderType,
+                product: btn.dataset.modalOrderProd,
+                qty: Number(btn.dataset.modalOrderQty) || 50
+              });
+            }
+          });
+        });
+        return;
+      }
+
+      if (kind === 'vendors') {
+        const crit = suppliers.filter((s) => Number(s.reliabilityScore) < 60);
+        const backup = typeof DM.pickRecommendedBackupVendor === 'function'
+          ? DM.pickRecommendedBackupVendor(suppliers)
+          : null;
+        badgeEl.textContent = 'Critical Vendors';
+        badgeEl.className = 'px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded border bg-red-500/20 text-red-300 border-red-500/40';
+        titleEl.textContent = `Critical Risk Carriers (${crit.length})`;
+        subEl.textContent = 'Carriers scoring below 60/100 reliability and verified backup alternatives';
+
+        const backupHtml = backup
+          ? `<div class="bg-green-500/10 border border-green-500/30 rounded-xl p-3">
+              <div class="text-[10px] font-bold uppercase tracking-wider text-green-300">Recommended Backup Vendor</div>
+              <div class="text-slate-200 mt-1">
+                <strong class="text-white">${esc(backup.name)}</strong> · <span class="font-mono text-green-300 font-bold">${backup.reliabilityScore}/100 (${esc(backup.trustTier)})</span>
+                · ${backup.onTimeRatePct === null || backup.onTimeRatePct === undefined ? 'In Transit' : `${backup.onTimeRatePct}% on-time (${backup.deliveredOnTime}/${backup.completedShipments || backup.totalShipments})`}
+              </div>
+            </div>`
+          : '';
+
+        const listHtml = crit.length
+          ? crit
+              .map((v) => {
+                const activeShip = shipments.find((s) => s.carrier === v.name && s.status !== 'Delivered');
+                return `
+                  <div class="bg-slate-900 border border-red-500/30 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
+                    <div class="space-y-1">
+                      <div class="flex items-center gap-2">
+                        <span class="font-semibold text-white">${esc(v.name)}</span>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-500/15 text-red-300 border border-red-500/40">${v.reliabilityScore}/100</span>
+                      </div>
+                      <div class="text-[11px] text-slate-300 font-mono tabular-nums">
+                        Missing Anomalies: <span class="text-red-400 font-bold">${v.missingAnomalyCount}</span> · Delayed: <span class="text-amber-300">${v.delayedCount}</span> (${v.avgDelayHrs}h avg)
+                      </div>
+                    </div>
+                    ${
+                      activeShip
+                        ? `<button type="button" data-vendor-reroute="${esc(activeShip.id)}" class="cp4-vendor-reroute-btn px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-semibold transition shrink-0">Reroute ${esc(activeShip.id)}</button>`
+                        : ''
+                    }
+                  </div>
+                `;
+              })
+              .join('')
+          : '<div class="bg-green-500/10 border border-green-500/30 rounded-xl p-4 text-center text-green-300 font-medium">No carriers currently below 60/100 reliability.</div>';
+
+        bodyEl.innerHTML = `${backupHtml}${listHtml}`;
+        bodyEl.querySelectorAll('.cp4-vendor-reroute-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const shipId = btn.dataset.vendorReroute;
+            this.closeCp4Modal();
+            const sel = document.getElementById('cp4OptimizerShipSelect');
+            if (sel) {
+              sel.value = shipId;
+              this.renderCp4Preview();
+              sel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+            this.showToast('Loaded in Optimizer', `${shipId} ready to reroute to backup carrier.`, 'reroute');
+          });
+        });
+        return;
+      }
+
+      if (kind === 'branch') {
+        const branchId = payload;
+        const node = nodes[branchId] || { id: branchId, name: branchId, stock: 0, maxCap: 5000 };
+        const branchItems = (DM.AppState.restockItems || []).filter((r) => r.branchId === branchId);
+        const totalStock = branchItems.reduce((sum, r) => sum + Number(r.stockOnHand || 0), 0) || Number(node.stock || 0);
+        const totalBurn = Number(branchItems.reduce((sum, r) => sum + Number(r.avgDailyUsage || 0), 0).toFixed(1));
+        const daysLeft = totalBurn > 0 ? Number((totalStock / totalBurn).toFixed(1)) : '—';
+        const inbound = shipments.filter((s) => s.dest === branchId && s.status !== 'Delivered');
+
+        badgeEl.textContent = 'Branch Snapshot';
+        badgeEl.className = 'px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded border bg-blue-500/20 text-blue-300 border-blue-500/40';
+        titleEl.textContent = `${node.name}`;
+        subEl.textContent = `Live inventory, burn rate, and active incoming shipments`;
+
+        bodyEl.innerHTML = `
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div class="bg-slate-900 border border-slate-700 rounded-lg p-2.5">
+              <div class="text-[10px] text-slate-400">Stock on Hand</div>
+              <div class="text-base font-bold font-mono tabular-nums text-white mt-0.5">${totalStock}</div>
+            </div>
+            <div class="bg-slate-900 border border-slate-700 rounded-lg p-2.5">
+              <div class="text-[10px] text-slate-400">Daily Burn Rate</div>
+              <div class="text-base font-bold font-mono tabular-nums text-blue-300 mt-0.5">${totalBurn}/d</div>
+            </div>
+            <div class="bg-slate-900 border border-slate-700 rounded-lg p-2.5">
+              <div class="text-[10px] text-slate-400">Est. Days Left</div>
+              <div class="text-base font-bold font-mono tabular-nums text-amber-300 mt-0.5">${daysLeft}${daysLeft !== '—' ? 'd' : ''}</div>
+            </div>
+            <div class="bg-slate-900 border border-slate-700 rounded-lg p-2.5">
+              <div class="text-[10px] text-slate-400">Incoming Shipments</div>
+              <div class="text-base font-bold font-mono tabular-nums text-green-400 mt-0.5">${inbound.length}</div>
+            </div>
+          </div>
+          <div class="space-y-1.5">
+            <div class="text-[10px] uppercase tracking-wider font-semibold text-slate-400">Active Incoming Shipments</div>
+            ${
+              inbound.length
+                ? inbound
+                    .map(
+                      (s) => `
+                  <div class="bg-slate-900 border border-slate-700 rounded-lg p-2.5 flex items-center justify-between gap-2">
+                    <div><span class="font-mono font-bold text-white">${esc(s.id)}</span> · ${esc(s.qty)} ${esc(s.product)} from ${esc(nodes[s.origin]?.name || s.origin)}</div>
+                    <span class="text-[11px] font-mono text-blue-300">${esc(s.status)} · ETA ${esc(s.eta)}</span>
+                  </div>
+                `
+                    )
+                    .join('')
+                : '<div class="text-slate-400 bg-slate-900 border border-slate-700 rounded-lg p-2.5">No active incoming shipments to this branch.</div>'
+            }
+          </div>
+          <div class="flex flex-wrap items-center gap-2 pt-1">
+            <button type="button" id="cp4BranchFocusMapBtn" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold transition">Focus on Live Map</button>
+            <button type="button" id="cp4BranchOpenDashBtn" class="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-[11px] font-semibold transition">Open Branch Dashboard</button>
+          </div>
+        `;
+
+        document.getElementById('cp4BranchFocusMapBtn')?.addEventListener('click', () => {
+          this.closeCp4Modal();
+          if (this.activeCheckpointView !== 'all' && this.activeCheckpointView !== 'cp1') {
+            this.setCheckpointView('all');
+          }
+          if (DM.Map && typeof DM.Map.focusNode === 'function') {
+            DM.Map.focusNode(branchId);
+          }
+          document.getElementById('mapPanelCard')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+        document.getElementById('cp4BranchOpenDashBtn')?.addEventListener('click', () => {
+          this.closeCp4Modal();
+          this.setActiveBranchView(branchId);
+        });
+        return;
+      }
+
+      if (kind === 'sdg_delta') {
+        const dec = DM.AppState.lastMemoDecision;
+        const comp = dec?.meta?.sdgComparison;
+        const currentSdg = typeof DM.computeSdgBreakdown === 'function' ? DM.computeSdgBreakdown(DM.AppState) : null;
+        const before = {
+          sdg9: Number((comp?.before?.sdg9 ?? currentSdg?.sdg9?.scorePct) ?? 0),
+          sdg12: Number((comp?.before?.sdg12 ?? currentSdg?.sdg12?.total) ?? 0),
+          sdg13: Number((comp?.before?.sdg13 ?? currentSdg?.sdg13?.totalKg) ?? 0)
+        };
+        const after = {
+          sdg9: Number((comp?.after?.sdg9 ?? currentSdg?.sdg9?.scorePct) ?? 0),
+          sdg12: Number((comp?.after?.sdg12 ?? currentSdg?.sdg12?.total) ?? 0),
+          sdg13: Number((comp?.after?.sdg13 ?? currentSdg?.sdg13?.totalKg) ?? 0)
+        };
+        const deltaMap = dec?.sdg_delta || {};
+
+        const diff9 = Number((after.sdg9 - before.sdg9).toFixed(1));
+        const diff12 = Math.round(after.sdg12 - before.sdg12);
+        const diff13 = Number((after.sdg13 - before.sdg13).toFixed(1));
+
+        badgeEl.textContent = 'SDG Impact Delta';
+        badgeEl.className = 'px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded border bg-amber-500/20 text-amber-300 border-amber-500/40';
+        titleEl.textContent = 'Baseline vs. Applied Action (SDG 9 / 12 / 13)';
+        subEl.textContent = dec?.action_taken || 'Agent action sustainability comparison';
+
+        bodyEl.innerHTML = `
+          <div class="border border-slate-700 rounded-xl overflow-hidden">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="bg-slate-900 border-b border-slate-700 text-[10px] uppercase tracking-wider text-slate-400">
+                  <th class="py-2.5 px-3">Goal</th>
+                  <th class="py-2.5 px-3">Baseline (Before)</th>
+                  <th class="py-2.5 px-3">Applied (After)</th>
+                  <th class="py-2.5 px-3 text-right">Measured Delta</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-700/60 font-mono tabular-nums">
+                <tr>
+                  <td class="py-2.5 px-3 font-sans font-semibold text-blue-300">SDG 9 · Resilience</td>
+                  <td class="py-2.5 px-3 text-slate-300">${before.sdg9}%</td>
+                  <td class="py-2.5 px-3 text-white font-bold">${after.sdg9}%</td>
+                  <td class="py-2.5 px-3 text-right ${diff9 >= 0 ? 'text-green-400' : 'text-red-400'}">${diff9 >= 0 ? '+' : ''}${diff9}% (${esc(deltaMap.sdg9 || '0%')})</td>
+                </tr>
+                <tr>
+                  <td class="py-2.5 px-3 font-sans font-semibold text-amber-300">SDG 12 · Reams Saved</td>
+                  <td class="py-2.5 px-3 text-slate-300">${before.sdg12}</td>
+                  <td class="py-2.5 px-3 text-white font-bold">${after.sdg12}</td>
+                  <td class="py-2.5 px-3 text-right ${diff12 >= 0 ? 'text-green-400' : 'text-red-400'}">${diff12 >= 0 ? '+' : ''}${diff12} (${esc(deltaMap.sdg12 || '0 reams')})</td>
+                </tr>
+                <tr>
+                  <td class="py-2.5 px-3 font-sans font-semibold text-green-300">SDG 13 · CO₂ Saved</td>
+                  <td class="py-2.5 px-3 text-slate-300">${before.sdg13} kg</td>
+                  <td class="py-2.5 px-3 text-white font-bold">${after.sdg13} kg</td>
+                  <td class="py-2.5 px-3 text-right ${diff13 >= 0 ? 'text-green-400' : 'text-red-400'}">${diff13 >= 0 ? '+' : ''}${diff13} kg (${esc(deltaMap.sdg13 || '0 kg')})</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        `;
+        return;
+      }
+
+      if (kind === 'provider') {
+        const dec = DM.AppState.lastMemoDecision;
+        const meta = dec?.meta || {};
+        const provider = dec?.provider || 'Fallback (Rule-based)';
+        badgeEl.textContent = provider;
+        badgeEl.className = 'px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded border bg-purple-500/20 text-purple-300 border-purple-500/40';
+        titleEl.textContent = 'AI Execution Telemetry & Fallback Trace';
+        subEl.textContent = 'Provider resolution chain: Gemini → Groq → Fallback (Rule-based)';
+
+        bodyEl.innerHTML = `
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div class="bg-slate-900 border border-slate-700 rounded-lg p-2.5">
+              <div class="text-[10px] text-slate-400">Active Provider</div>
+              <div class="font-mono font-bold text-white mt-0.5">${esc(provider)}</div>
+            </div>
+            <div class="bg-slate-900 border border-slate-700 rounded-lg p-2.5">
+              <div class="text-[10px] text-slate-400">Execution Latency</div>
+              <div class="font-mono font-bold text-blue-300 mt-0.5">${meta.latencyMs != null ? `${meta.latencyMs} ms` : '—'}</div>
+            </div>
+            <div class="bg-slate-900 border border-slate-700 rounded-lg p-2.5">
+              <div class="text-[10px] text-slate-400">Matched Rule / Intent</div>
+              <div class="font-mono font-semibold text-purple-300 mt-0.5 break-all">${esc(meta.matchedRule || '—')}</div>
+            </div>
+          </div>
+          <div class="bg-slate-900 border border-slate-700 rounded-lg p-3">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Routing / Fallback Reason</div>
+            <div class="text-slate-200 mt-1">${esc(meta.fallbackReason || 'Executed directly by primary provider.')}</div>
+          </div>
+          <div class="bg-slate-900 border border-slate-700 rounded-lg p-3 space-y-1">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Execution Trace</div>
+            ${(dec?.trace || []).map((t) => `<div class="font-mono text-[11px] text-slate-300">• ${esc(t)}</div>`).join('') || '<div class="text-slate-400">No trace steps recorded.</div>'}
+          </div>
+        `;
+      }
     }
   };
 })(window);

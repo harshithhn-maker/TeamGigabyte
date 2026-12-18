@@ -347,6 +347,23 @@
     shipments
       .filter((s) => s.status !== 'Delivered')
       .forEach((s) => {
+        if (Array.isArray(s.alternatePath) && s.alternatePath.length >= 2) {
+          const latLngs = s.alternatePath
+            .map((nid) => nodes[nid])
+            .filter(Boolean)
+            .map((n) => [n.lat, n.lng]);
+          if (latLngs.length >= 2) {
+            const altLine = global.L.polyline(latLngs, {
+              color: '#a855f7',
+              weight: 4,
+              opacity: 0.92,
+              dashArray: '8 5',
+              interactive: true
+            });
+            altLine.on('click', () => openShipmentInspector(s.id));
+            altLine.addTo(geoEdgesGroup);
+          }
+        }
         const n1 = nodes[s.origin];
         const color = (DM.STATUS_STYLES[s.status] || DM.STATUS_STYLES['In Transit']).hex;
         const trailLine = global.L.polyline(
@@ -462,8 +479,17 @@
         const x = n1.x + (n2.x - n1.x) * s.progress;
         const y = n1.y + (n2.y - n1.y) * s.progress;
         const color = (DM.STATUS_STYLES[s.status] || DM.STATUS_STYLES['In Transit']).hex;
+        const altSvg =
+          Array.isArray(s.alternatePath) && s.alternatePath.length >= 2
+            ? `<polyline points="${s.alternatePath
+                .map((nid) => nodes[nid])
+                .filter(Boolean)
+                .map((n) => `${n.x},${n.y}`)
+                .join(' ')}" fill="none" stroke="#a855f7" stroke-width="2.5" stroke-dasharray="6 4" stroke-opacity="0.9" />`
+            : '';
         return `
           <g class="cursor-pointer trail-edge" data-shipment="${s.id}">
+            ${altSvg}
             <line x1="${n1.x}" y1="${n1.y}" x2="${x}" y2="${y}" stroke="transparent" stroke-width="12" />
             <line x1="${n1.x}" y1="${n1.y}" x2="${x}" y2="${y}" stroke="${color}" stroke-width="2.5" stroke-dasharray="3 4" stroke-opacity="0.75" />
           </g>`;
@@ -677,6 +703,15 @@
 
     invalidateSize() {
       scheduleInvalidateSize();
+    },
+
+    focusNode(nodeId) {
+      const n = DM.AppState.nodes[nodeId];
+      if (!n) return;
+      openNodeInspector(nodeId);
+      if (this.mode === 'geo' && leafletMap && typeof leafletMap.panTo === 'function') {
+        leafletMap.panTo([n.lat, n.lng]);
+      }
     },
 
     renderDispatchPreview(originId, destId) {
