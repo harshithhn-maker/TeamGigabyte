@@ -1,0 +1,12 @@
+# Dunder Mifflin Command Center — Operational Policy Constraints (CP4)
+priority: carbon
+max_budget_per_transfer: 15000
+carbon_cap_kg: 120
+auto_flag_heartbeat: true
+prefer_pooling: true
+critical_vendor_guardrail: true
+auto_simulate_usage: false
+delayed_corridor_penalty_multiplier: 3.0
+missing_corridor_penalty_multiplier: 4.5
+alert_cooldown_ms: 45000
+low_capacity_threshold_pct: 35

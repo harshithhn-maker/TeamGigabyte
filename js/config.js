@@ -816,6 +816,494 @@
     return list;
   };
 
+  DM.DEFAULT_POLICIES = {
+    priority: 'carbon', // 'speed' | 'cost' | 'carbon'
+    maxBudgetPerTransfer: 15000,
+    carbonCapKg: 120,
+    autoFlagHeartbeat: true,
+    preferPooling: true,
+    criticalVendorGuardrail: true,
+    autoSimulateUsage: false,
+    delayedPenaltyMultiplier: 3.0,
+    missingPenaltyMultiplier: 4.5,
+    alertCooldownMs: 45000,
+    lowCapacityThresholdPct: 35
+  };
+
+  DM.normalizePolicies = function normalizePolicies(raw = {}) {
+    const p = raw && typeof raw === 'object' ? raw : {};
+    const validPriorities = ['speed', 'cost', 'carbon'];
+    return {
+      priority: validPriorities.includes(p.priority) ? p.priority : 'carbon',
+      maxBudgetPerTransfer: Math.max(500, Number(p.maxBudgetPerTransfer ?? p.max_budget_per_transfer ?? DM.DEFAULT_POLICIES.maxBudgetPerTransfer) || 15000),
+      carbonCapKg: Math.max(5, Number(p.carbonCapKg ?? p.carbon_cap_kg ?? DM.DEFAULT_POLICIES.carbonCapKg) || 120),
+      autoFlagHeartbeat: Boolean(p.autoFlagHeartbeat ?? p.auto_flag_heartbeat ?? true),
+      preferPooling: Boolean(p.preferPooling ?? p.prefer_pooling ?? true),
+      criticalVendorGuardrail: Boolean(p.criticalVendorGuardrail ?? p.critical_vendor_guardrail ?? true),
+      autoSimulateUsage: Boolean(p.autoSimulateUsage ?? p.auto_simulate_usage ?? false),
+      delayedPenaltyMultiplier: Number(p.delayedPenaltyMultiplier ?? p.delayed_corridor_penalty_multiplier ?? 3.0),
+      missingPenaltyMultiplier: Number(p.missingPenaltyMultiplier ?? p.missing_corridor_penalty_multiplier ?? 4.5),
+      alertCooldownMs: Number(p.alertCooldownMs ?? p.alert_cooldown_ms ?? 45000),
+      lowCapacityThresholdPct: Number(p.lowCapacityThresholdPct ?? p.low_capacity_threshold_pct ?? 35)
+    };
+  };
+
+  // Single Source of Truth for Restock Action Needed & CP4 Alert Counts
+  DM.isRestockActionNeeded = function isRestockActionNeeded(item) {
+    if (!item) return false;
+    return Boolean(item.speedUpShipmentId) || Number(item.suggestedOrderQty || 0) > 0;
+  };
+
+  DM.getActionNeededRestockItems = function getActionNeededRestockItems(restockItems = []) {
+    return (restockItems || []).filter((r) => DM.isRestockActionNeeded(r));
+  };
+
+  DM.computeInventoryAlerts = function computeInventoryAlerts(state = {}, rawPolicies = {}) {
+    const policies = DM.normalizePolicies(rawPolicies);
+    const nodes = state.nodes || DM.NETWORK_NODES;
+    const restockItems = Array.isArray(state.restockItems) ? state.restockItems : [];
+    const alerts = [];
+
+    for (const r of DM.getActionNeededRestockItems(restockItems)) {
+      const node = nodes[r.branchId] || { name: r.branchId, short: r.branchId, stock: 0, capacity: 1500 };
+      const capPct = Math.round((Number(node.stock || 0) / Math.max(1, Number(node.capacity || 1))) * 100);
+      const isUrgentSpeedUp = Boolean(r.speedUpShipmentId);
+      const qtyNeeded = isUrgentSpeedUp
+        ? Math.max(50, Math.ceil(Number(r.avgDailyUsage || 10) * Number(r.deliveryDays || 2)))
+        : Math.max(1, Number(r.suggestedOrderQty || 0));
+
+      const sourceChoice = DM.pickBestSurplusOrigin(
+        r.branchId,
+        r.skuId || DM.resolveSku(r.product, r.productType),
+        r.product,
+        qtyNeeded,
+        state,
+        policies
+      );
+
+      alerts.push({
+        alertKey: `${r.branchId}::${r.skuId || r.product}`,
+        kind: isUrgentSpeedUp ? 'runout_speedup' : 'reorder_shortfall',
+        severity: r.daysUntilRunout !== null && r.daysUntilRunout <= r.deliveryDays ? 'critical' : 'warning',
+        branchId: r.branchId,
+        branchName: node.name,
+        skuId: r.skuId || DM.resolveSku(r.product, r.productType),
+        productType: r.productType,
+        product: r.product,
+        stockOnHand: Number(r.stockOnHand || 0),
+        daysUntilRunout: r.daysUntilRunout,
+        deliveryDays: Number(r.deliveryDays || 2),
+        safetyDays: Number(r.safetyDays || 2),
+        incomingQty: Number(r.incomingQty || 0),
+        branchCapacityPct: capPct,
+        lowCapacityBranch: capPct < policies.lowCapacityThresholdPct,
+        speedUpShipmentId: r.speedUpShipmentId || null,
+        qtyRecommended: qtyNeeded,
+        rebalancePlan: sourceChoice
+      });
+    }
+
+    return alerts;
+  };
+
+  DM.getEdgeCorridorStatus = function getEdgeCorridorStatus(a, b, shipments = [], nodes = {}, policies = {}) {
+    const p = DM.normalizePolicies(policies);
+    const nA = nodes[a] || DM.NETWORK_NODES[a];
+    const nB = nodes[b] || DM.NETWORK_NODES[b];
+    if (!nA || !nB || nA.status === 'Offline' || nB.status === 'Offline') {
+      return { offline: true, penaltyMultiplier: Infinity, reason: 'Offline node' };
+    }
+    const matches = (shipments || []).filter(
+      (s) =>
+        s.status !== 'Delivered' &&
+        ((s.origin === a && s.dest === b) || (s.origin === b && s.dest === a))
+    );
+    const hasMissing = matches.some((s) => s.status === 'Missing Anomaly');
+    const hasDelayed = matches.some((s) => s.status === 'Delayed');
+    if (hasMissing) {
+      return { offline: false, penaltyMultiplier: p.missingPenaltyMultiplier, reason: 'Missing Anomaly corridor' };
+    }
+    if (hasDelayed) {
+      return { offline: false, penaltyMultiplier: p.delayedPenaltyMultiplier, reason: 'Delayed corridor' };
+    }
+    return { offline: false, penaltyMultiplier: 1.0, reason: 'Clear' };
+  };
+
+  DM.findShortestGraphPath = function findShortestGraphPath(
+    originId,
+    destId,
+    modeId,
+    qtyReams,
+    state = {},
+    rawPolicies = {}
+  ) {
+    const policies = DM.normalizePolicies(rawPolicies);
+    const nodes = state.nodes || DM.NETWORK_NODES;
+    const edges = state.edges || DM.NETWORK_EDGES;
+    const shipments = state.shipments || [];
+    const modes = state.transportModes || DM.TRANSPORT_MODES;
+    const mode = modes[modeId] || DM.TRANSPORT_MODES.medium_truck;
+    const reqQty = Math.max(1, Number(qtyReams || 100));
+
+    if (!nodes[originId] || !nodes[destId] || originId === destId) return null;
+
+    // Build adjacency list over NETWORK_EDGES
+    const adj = {};
+    Object.keys(nodes).forEach((id) => {
+      adj[id] = [];
+    });
+    for (const [u, v] of edges) {
+      const corridor = DM.getEdgeCorridorStatus(u, v, shipments, nodes, policies);
+      if (corridor.offline) continue;
+      const distKm = DM.computeDistanceKm(u, v);
+      const rawCo2 = DM.computeCo2Kg(reqQty, distKm, mode.modeId, 2.5);
+      const rawCost = Number((distKm * mode.costPerKm).toFixed(2));
+      const rawEtaMins = Math.max(1, Math.round((distKm / mode.speedKmh) * 60));
+
+      let baseMetric = rawCo2;
+      if (policies.priority === 'speed') baseMetric = rawEtaMins;
+      else if (policies.priority === 'cost') baseMetric = rawCost;
+
+      const weightedCost = baseMetric * corridor.penaltyMultiplier;
+      const edgeMeta = {
+        distKm,
+        co2Kg: rawCo2,
+        costInr: rawCost,
+        etaMins: rawEtaMins,
+        penaltyMultiplier: corridor.penaltyMultiplier,
+        reason: corridor.reason,
+        weight: weightedCost
+      };
+      if (adj[u]) adj[u].push({ to: v, ...edgeMeta });
+      if (adj[v]) adj[v].push({ to: u, ...edgeMeta });
+    }
+
+    // Dijkstra shortest path
+    const dist = {};
+    const prev = {};
+    const prevEdge = {};
+    const visited = new Set();
+    Object.keys(nodes).forEach((id) => {
+      dist[id] = Infinity;
+    });
+    dist[originId] = 0;
+
+    while (true) {
+      let current = null;
+      let best = Infinity;
+      for (const id of Object.keys(nodes)) {
+        if (!visited.has(id) && dist[id] < best) {
+          best = dist[id];
+          current = id;
+        }
+      }
+      if (!current || current === destId) break;
+      visited.add(current);
+      for (const edge of adj[current] || []) {
+        if (visited.has(edge.to)) continue;
+        const alt = dist[current] + edge.weight;
+        if (alt < dist[edge.to]) {
+          dist[edge.to] = alt;
+          prev[edge.to] = current;
+          prevEdge[edge.to] = edge;
+        }
+      }
+    }
+
+    if (dist[destId] === Infinity) return null;
+
+    const path = [];
+    const hops = [];
+    let cursor = destId;
+    while (cursor) {
+      path.unshift(cursor);
+      if (prevEdge[cursor]) hops.unshift({ from: prev[cursor], to: cursor, ...prevEdge[cursor] });
+      cursor = prev[cursor];
+    }
+
+    const totalDistKm = hops.reduce((s, h) => s + h.distKm, 0);
+    const totalCostInr = Number(hops.reduce((s, h) => s + h.costInr, 0).toFixed(2));
+    const totalCo2Kg = Number(hops.reduce((s, h) => s + h.co2Kg, 0).toFixed(2));
+    const totalEtaMins = hops.reduce((s, h) => s + h.etaMins, 0);
+    const weightedScore = Number(dist[destId].toFixed(2));
+
+    return {
+      path,
+      pathLabels: path.map((id) => nodes[id]?.short || id),
+      hops,
+      modeId: mode.modeId,
+      modeLabel: mode.label,
+      distanceKm: totalDistKm,
+      costInr: totalCostInr,
+      co2Kg: totalCo2Kg,
+      etaMins: totalEtaMins,
+      weightedScore,
+      budgetExceeded: totalCostInr > policies.maxBudgetPerTransfer,
+      carbonCapExceeded: totalCo2Kg > policies.carbonCapKg
+    };
+  };
+
+  DM.optimizeRoute = function optimizeRoute(
+    originId,
+    destId,
+    qtyReams,
+    state = {},
+    rawPolicies = {},
+    currentShipment = null
+  ) {
+    const policies = DM.normalizePolicies(rawPolicies);
+    const modes = state.transportModes || DM.TRANSPORT_MODES;
+    const shipments = state.shipments || [];
+    const nodes = state.nodes || DM.NETWORK_NODES;
+    const reqQty = Math.max(1, Number(qtyReams || 100));
+
+    const eligibleModes = Object.values(modes).filter((m) => m.capacityReams >= reqQty);
+    const modePool = eligibleModes.length > 0 ? eligibleModes : [DM.TRANSPORT_MODES.heavy_truck];
+
+    const poolCandidates = policies.preferPooling
+      ? DM.findPoolCandidates(originId, destId, reqQty, shipments)
+      : [];
+    const bestPool = poolCandidates[0] || null;
+
+    const candidates = modePool
+      .map((m) => DM.findShortestGraphPath(originId, destId, m.modeId, reqQty, state, policies))
+      .filter(Boolean);
+
+    if (candidates.length === 0) return null;
+
+    // Prefer candidates satisfying both maxBudgetPerTransfer and carbonCapKg
+    const compliant = candidates.filter((c) => !c.budgetExceeded && !c.carbonCapExceeded);
+    const poolOfChoices = compliant.length > 0 ? compliant : candidates;
+    poolOfChoices.sort((a, b) => a.weightedScore - b.weightedScore);
+    const best = poolOfChoices[0];
+
+    // Baseline comparison (direct corridor on current shipment mode or Medium Rigid Truck)
+    const baselineModeId = currentShipment && modes[currentShipment.modeId] ? currentShipment.modeId : 'medium_truck';
+    const baselineMode = modes[baselineModeId] || DM.TRANSPORT_MODES.medium_truck;
+    const directDistKm = DM.computeDistanceKm(originId, destId);
+    const directCorridor = DM.getEdgeCorridorStatus(originId, destId, shipments, nodes, policies);
+    const baselineCo2Kg = DM.computeCo2Kg(reqQty, directDistKm, baselineMode.modeId, 2.5);
+    const baselineCostInr = Number((directDistKm * baselineMode.costPerKm).toFixed(2));
+    const baselineEtaMins = Math.round(
+      ((directDistKm / baselineMode.speedKmh) * 60) *
+        (directCorridor.offline ? 1 : Math.min(2.0, directCorridor.penaltyMultiplier))
+    );
+
+    const pooledCo2Kg = bestPool ? Number((best.co2Kg * 0.55).toFixed(2)) : best.co2Kg;
+    const deltaCo2Kg = Number((baselineCo2Kg - (bestPool ? pooledCo2Kg : best.co2Kg)).toFixed(2));
+    const deltaEtaMins = baselineEtaMins - best.etaMins;
+
+    return {
+      ...best,
+      pooledWithId: bestPool ? bestPool.shipment.id : null,
+      pooledFreeReams: bestPool ? bestPool.freeReams : 0,
+      effectiveCo2Kg: pooledCo2Kg,
+      baselineCo2Kg,
+      baselineCostInr,
+      baselineEtaMins,
+      deltaCo2Kg,
+      deltaEtaMins,
+      corridorReason: directCorridor.reason
+    };
+  };
+
+  DM.pickBestSurplusOrigin = function pickBestSurplusOrigin(
+    destId,
+    skuId,
+    productName,
+    qtyNeeded,
+    state = {},
+    rawPolicies = {}
+  ) {
+    const policies = DM.normalizePolicies(rawPolicies);
+    const nodes = state.nodes || DM.NETWORK_NODES;
+    const restockItems = Array.isArray(state.restockItems) ? state.restockItems : [];
+    const reqQty = Math.max(1, Number(qtyNeeded || 50));
+
+    const candidates = [];
+    for (const branchId of Object.keys(nodes)) {
+      if (branchId === destId) continue;
+      const node = nodes[branchId];
+      if (!node || node.status === 'Offline') continue;
+
+      const invRow = restockItems.find(
+        (r) =>
+          r.branchId === branchId &&
+          (r.skuId === skuId || String(r.product || '').toLowerCase() === String(productName || '').toLowerCase())
+      );
+
+      let safetyBuffer = 0;
+      let surplus = 0;
+      if (invRow) {
+        safetyBuffer = Math.ceil(
+          Number(invRow.avgDailyUsage || 0) * (Number(invRow.deliveryDays || 2) + Number(invRow.safetyDays || 2))
+        );
+        surplus = Math.max(0, Number(invRow.stockOnHand || 0) - safetyBuffer);
+      } else {
+        // Branch reserve above 35% low-stock floor if SKU row is untracked at hub
+        safetyBuffer = Math.round(Number(node.capacity || 1500) * 0.35);
+        surplus = Math.max(0, Number(node.stock || 0) - safetyBuffer);
+      }
+
+      if (surplus < reqQty) continue;
+
+      const route = DM.optimizeRoute(branchId, destId, reqQty, state, policies, null);
+      if (!route) continue;
+      candidates.push({
+        originId: branchId,
+        originName: node.name,
+        surplusReams: surplus,
+        safetyBuffer,
+        route
+      });
+    }
+
+    candidates.sort((a, b) => a.route.weightedScore - b.route.weightedScore || b.surplusReams - a.surplusReams);
+    return candidates[0] || null;
+  };
+
+  DM.interpretMemoOffline = function interpretMemoOffline(memoText, state = {}) {
+    const memo = String(memoText || '').trim();
+    const lower = memo.toLowerCase();
+    const policies = DM.normalizePolicies(state.policies || DM.DEFAULT_POLICIES);
+    const shipments = Array.isArray(state.shipments) ? state.shipments : [];
+    const alerts = DM.computeInventoryAlerts(state, policies);
+    const nodes = state.nodes || DM.NETWORK_NODES;
+    const suppliers = Array.isArray(state.suppliers) ? state.suppliers : [];
+    const trace = [`Parsed memo: "${memo || '(empty check)'}"`, `Policy priority=${policies.priority}, maxBudget=₹${policies.maxBudgetPerTransfer}, carbonCap=${policies.carbonCapKg}kg`];
+
+    // Detect explicit priority change in memo
+    if (/(fastest|urgent|emergency|speed)/i.test(lower) && /policy|mode|priorit/i.test(lower)) {
+      trace.push('Detected policy override intent -> priority=speed');
+      return {
+        provider: 'offline-replay',
+        thought: `Operator memo requests urgent speed prioritization; switching policy priority from "${policies.priority}" to "speed" across NETWORK_EDGES optimization.`,
+        action_taken: 'Updated operational policy priority to "speed" and recomputed restock/route plans.',
+        affected_branches: Object.keys(nodes),
+        sdg_delta: { sdg9: '+6% SLA responsiveness', sdg12: '0 reams', sdg13: '0 kg CO₂' },
+        execution: { type: 'policy', patch: { priority: 'speed' } },
+        trace
+      };
+    }
+    if (/(cheapest|budget|cost)/i.test(lower) && /policy|cap|priorit/i.test(lower)) {
+      trace.push('Detected cost optimization intent -> priority=cost');
+      return {
+        provider: 'offline-replay',
+        thought: 'Operator memo prioritizes transport cost reduction under budget cap.',
+        action_taken: 'Updated operational policy priority to "cost" and refreshed optimal paths.',
+        affected_branches: Object.keys(nodes),
+        sdg_delta: { sdg9: 'SLA preserved', sdg12: '0 reams', sdg13: '+4 kg CO₂' },
+        execution: { type: 'policy', patch: { priority: 'cost' } },
+        trace
+      };
+    }
+
+    // Check explicit Shipment ID mention (e.g. DM-102, DM-103)
+    const idMatch = memo.match(/\b(DM-\d+)\b/i);
+    if (idMatch) {
+      const target = shipments.find((s) => s.id.toUpperCase() === idMatch[1].toUpperCase());
+      if (target && target.status !== 'Delivered') {
+        const routePlan = DM.optimizeRoute(target.origin, target.dest, target.qty, state, policies, target);
+        if (routePlan) {
+          trace.push(`Computed optimal NETWORK_EDGES path for ${target.id}: ${routePlan.pathLabels.join(' -> ')}`);
+          return {
+            provider: 'offline-replay',
+            thought: `Targeted shipment ${target.id} (${target.status}) has a clearer multi-modal path ${routePlan.pathLabels.join(' → ')} via ${routePlan.modeLabel} saving ${routePlan.deltaCo2Kg} kg CO₂.`,
+            action_taken: `Applied optimized route ${routePlan.pathLabels.join(' → ')} on ${target.id} (${routePlan.modeLabel}).`,
+            affected_branches: routePlan.path,
+            sdg_delta: {
+              sdg9: '+5% corridor resilience',
+              sdg12: '0 excess',
+              sdg13: `${routePlan.deltaCo2Kg >= 0 ? '+' : ''}${routePlan.deltaCo2Kg} kg CO₂`
+            },
+            execution: { type: 'apply_route', shipmentId: target.id, routePlan },
+            trace
+          };
+        }
+      }
+    }
+
+    // Check named destination branch needing restock/rebalance or reroute
+    const branchIds = Object.keys(nodes);
+    const mentionedBranch = branchIds.find(
+      (b) => lower.includes(b.toLowerCase()) || lower.includes(String(nodes[b].name || '').toLowerCase().split(' ')[0])
+    );
+
+    if (/(restock|rebalance|low stock|shortage|supply|send|dispatch)/i.test(lower) || alerts.length > 0) {
+      const chosenAlert =
+        (mentionedBranch ? alerts.find((a) => a.branchId === mentionedBranch) : null) ||
+        alerts[0];
+      if (chosenAlert && chosenAlert.rebalancePlan) {
+        const plan = chosenAlert.rebalancePlan;
+        trace.push(`Selected surplus origin ${plan.originName} (surplus=${plan.surplusReams}) -> ${chosenAlert.branchName}`);
+        return {
+          provider: 'offline-replay',
+          thought: `${chosenAlert.branchName} faces run-out on ${chosenAlert.product} (${chosenAlert.daysUntilRunout ?? 0}d left). ${plan.originName} holds ${plan.surplusReams} reams above its own safety buffer.`,
+          action_taken: `Dispatched ${chosenAlert.qtyRecommended} ${chosenAlert.product} from ${plan.originName} to ${chosenAlert.branchName} via ${plan.route.pathLabels.join(' → ')} (${plan.route.modeLabel}).`,
+          affected_branches: [plan.originId, chosenAlert.branchId],
+          sdg_delta: {
+            sdg9: '+8% stockout prevention',
+            sdg12: `+${chosenAlert.qtyRecommended} reams balanced`,
+            sdg13: `${plan.route.deltaCo2Kg >= 0 ? '+' : ''}${plan.route.deltaCo2Kg} kg CO₂`
+          },
+          execution: {
+            type: 'rebalance',
+            origin: plan.originId,
+            dest: chosenAlert.branchId,
+            qty: chosenAlert.qtyRecommended,
+            skuId: chosenAlert.skuId,
+            productType: chosenAlert.productType,
+            product: chosenAlert.product,
+            modeId: plan.route.modeId,
+            alternatePath: plan.route.path
+          },
+          trace
+        };
+      }
+    }
+
+    // Check delayed / missing / Critical Risk supplier reroute
+    const troubled = shipments.find(
+      (s) =>
+        s.status === 'Missing Anomaly' ||
+        s.status === 'Delayed' ||
+        (mentionedBranch && s.dest === mentionedBranch && s.status !== 'Delivered')
+    );
+    if (troubled) {
+      const routePlan = DM.optimizeRoute(troubled.origin, troubled.dest, troubled.qty, state, policies, troubled);
+      if (routePlan) {
+        trace.push(`Rerouting troubled shipment ${troubled.id} (${troubled.status}) via ${routePlan.pathLabels.join(' -> ')}`);
+        return {
+          provider: 'offline-replay',
+          thought: `Shipment ${troubled.id} (${troubled.carrier}, ${troubled.status}) degrades network resilience; ${routePlan.pathLabels.join(' → ')} via ${routePlan.modeLabel} bypasses corridor penalties.`,
+          action_taken: `Applied optimized alternate route ${routePlan.pathLabels.join(' → ')} to ${troubled.id}.`,
+          affected_branches: routePlan.path,
+          sdg_delta: {
+            sdg9: '+9% resilience recovery',
+            sdg12: '0 waste',
+            sdg13: `${routePlan.deltaCo2Kg >= 0 ? '+' : ''}${routePlan.deltaCo2Kg} kg CO₂`
+          },
+          execution: { type: 'apply_route', shipmentId: troubled.id, routePlan },
+          trace
+        };
+      }
+    }
+
+    const critSup = suppliers.find((s) => s.trustTier === 'Critical Risk');
+    trace.push('No immediate route or shortfall mutation required.');
+    return {
+      provider: 'offline-replay',
+      thought: critSup
+        ? `Assessed memo cleanly: ${critSup.name} remains on Critical Risk (${critSup.reliabilityScore}/100) with no unrouted active shipments left.`
+        : 'All active corridors, branch buffers, and carrier tiers satisfy active policies.yaml thresholds.',
+      action_taken: 'Verified network compliance; no shipment mutation needed.',
+      affected_branches: mentionedBranch ? [mentionedBranch] : [],
+      sdg_delta: { sdg9: '0% change', sdg12: '0 reams', sdg13: '0 kg CO₂' },
+      execution: { type: 'none' },
+      trace
+    };
+  };
+
   DM.INITIAL_SHIPMENTS = [
     {
       id: 'DM-101',

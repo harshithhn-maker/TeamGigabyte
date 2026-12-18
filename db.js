@@ -1,4 +1,31 @@
+const fs = require('node:fs');
+const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
+
+function loadPoliciesYamlFile(seedConfig) {
+  const defaults = seedConfig.normalizePolicies(seedConfig.DEFAULT_POLICIES || {});
+  try {
+    const yamlPath = path.join(__dirname, 'policies.yaml');
+    if (!fs.existsSync(yamlPath)) return defaults;
+    const raw = fs.readFileSync(yamlPath, 'utf8');
+    const parsed = {};
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const colonIdx = trimmed.indexOf(':');
+      if (colonIdx <= 0) continue;
+      const key = trimmed.slice(0, colonIdx).trim();
+      let val = trimmed.slice(colonIdx + 1).trim();
+      if (val === 'true') val = true;
+      else if (val === 'false') val = false;
+      else if (val !== '' && !Number.isNaN(Number(val))) val = Number(val);
+      parsed[key] = val;
+    }
+    return seedConfig.normalizePolicies(parsed);
+  } catch {
+    return defaults;
+  }
+}
 
 function computeRestockMetrics(item, shipments) {
   const incomingShipments = shipments.filter((s) => {
@@ -163,6 +190,7 @@ function createNormalizedSchema(db) {
       heartbeat_lost INTEGER NOT NULL DEFAULT 0,
       is_pooled INTEGER NOT NULL DEFAULT 0,
       parent_pool_id TEXT NULL,
+      alternate_path TEXT NULL,
       created_at INTEGER NOT NULL,
       FOREIGN KEY (origin_id) REFERENCES branches(branch_id),
       FOREIGN KEY (dest_id) REFERENCES branches(branch_id),
@@ -220,6 +248,15 @@ function createNormalizedSchema(db) {
     CREATE TABLE IF NOT EXISTS app_meta (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS alert_states (
+      alert_key TEXT PRIMARY KEY,
+      branch_id TEXT NOT NULL,
+      sku_id TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'healthy',
+      last_fired_at INTEGER NOT NULL DEFAULT 0,
+      resolved_at INTEGER NULL
     );
   `);
 }
@@ -286,10 +323,21 @@ function ensureSuppliersUpgrade(db, seedConfig) {
       trust_tier TEXT NOT NULL DEFAULT 'Trusted',
       updated_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS alert_states (
+      alert_key TEXT PRIMARY KEY,
+      branch_id TEXT NOT NULL,
+      sku_id TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'healthy',
+      last_fired_at INTEGER NOT NULL DEFAULT 0,
+      resolved_at INTEGER NULL
+    );
   `);
   const cols = db.prepare('PRAGMA table_info(shipments)').all().map((c) => c.name);
   if (!cols.includes('supplier_id')) {
     db.exec('ALTER TABLE shipments ADD COLUMN supplier_id TEXT NULL REFERENCES suppliers(supplier_id);');
+  }
+  if (!cols.includes('alternate_path')) {
+    db.exec('ALTER TABLE shipments ADD COLUMN alternate_path TEXT NULL;');
   }
   const now = Date.now();
   const upsertSup = db.prepare(`
@@ -815,6 +863,15 @@ function initDatabase(dbPath, seedConfig) {
         modeLabel: mode.label,
         isPooled: Boolean(r.is_pooled) || items.length > 1,
         parentPoolId: r.parent_pool_id || null,
+        alternatePath: (() => {
+          if (!r.alternate_path) return null;
+          try {
+            const parsed = JSON.parse(r.alternate_path);
+            return Array.isArray(parsed) ? parsed : null;
+          } catch {
+            return null;
+          }
+        })(),
         carrier: r.carrier,
         status: r.status,
         progress: Number((r.progress_pct / 100).toFixed(4)),
@@ -853,6 +910,15 @@ function initDatabase(dbPath, seedConfig) {
     );
     appState.unitsRebalanced = Number(meta.unitsRebalanced || 1450);
     appState.co2SavedKg = Number(Number(meta.co2SavedKg || 312).toFixed(1));
+    let parsedPolicies = loadPoliciesYamlFile(seedConfig);
+    if (meta.policiesJson) {
+      try {
+        parsedPolicies = seedConfig.normalizePolicies(JSON.parse(meta.policiesJson));
+      } catch {
+        // Fallback to policies.yaml
+      }
+    }
+    appState.policies = parsedPolicies;
 
     syncBranchInventoryFromShipments();
     const invRows = db
@@ -930,6 +996,8 @@ function initDatabase(dbPath, seedConfig) {
         trustTier: sup.trust_tier,
         updatedAt: sup.updated_at
       }));
+
+    appState.inventoryAlerts = seedConfig.computeInventoryAlerts(appState, appState.policies);
   }
 
   let txDepth = 0;
@@ -1028,8 +1096,8 @@ function initDatabase(dbPath, seedConfig) {
           shipment_id, origin_id, dest_id, mode_id, supplier_id, carrier, status, progress_pct,
           departure_time, eta, expected_delivery, current_city, last_update,
           lat, lng, speed_kmh, heading, silent_drop, last_heartbeat, heartbeat_lost,
-          is_pooled, parent_pool_id, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 'Dispatched', 4, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, NULL, ?)
+          is_pooled, parent_pool_id, alternate_path, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'Dispatched', 4, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, NULL, ?, ?)
       `).run(
         newId,
         origin,
@@ -1047,6 +1115,7 @@ function initDatabase(dbPath, seedConfig) {
         mode.speedKmh,
         seedConfig.computeHeading(origin, dest),
         now,
+        Array.isArray(payload.alternatePath) ? JSON.stringify(payload.alternatePath) : null,
         now
       );
 
@@ -1208,6 +1277,8 @@ function initDatabase(dbPath, seedConfig) {
       let lastHeartbeat = now;
       let heartbeatLost = 0;
 
+      let nextModeId = s.mode_id;
+      let nextAltPath = s.alternate_path || null;
       if (status === 'Delivered') {
         progressPct = 100;
         eta = 'Arrived';
@@ -1238,14 +1309,43 @@ function initDatabase(dbPath, seedConfig) {
         speedKmh = Math.round(mode.speedKmh * 0.55);
         appendAudit(s.dest_id, shipmentId, 'status_change', `${shipmentId} marked Delayed.`, 0);
       } else if (status === 'Rerouted') {
-        eta = 'Rerouted (55m)';
-        speedKmh = Math.round(mode.speedKmh * 1.1);
-        if (s.status !== 'Rerouted') {
-          const metaCo2 = db.prepare("SELECT value FROM app_meta WHERE key = 'co2SavedKg'").get();
-          db.prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('co2SavedKg', ?)").run(
-            String(Number(metaCo2 ? metaCo2.value : 312) + 18)
-          );
-          appendAudit(s.dest_id, shipmentId, 'reroute', `${shipmentId} rerouted via lower-emission corridor (+18 kg CO₂ saved).`, 18);
+        const items = db
+          .prepare('SELECT qty_reams FROM shipment_items WHERE shipment_id = ?')
+          .all(shipmentId);
+        const shipQty = Math.max(1, items.reduce((sum, it) => sum + Number(it.qty_reams || 0), 0));
+        const routePlan = seedConfig.optimizeRoute(
+          s.origin_id,
+          s.dest_id,
+          shipQty,
+          appState,
+          appState.policies || {},
+          { modeId: s.mode_id }
+        );
+        if (routePlan) {
+          nextModeId = routePlan.modeId;
+          nextAltPath = JSON.stringify(routePlan.path);
+          speedKmh = (seedConfig.TRANSPORT_MODES[nextModeId] || mode).speedKmh;
+          eta = routePlan.etaMins >= 60 ? `${Math.floor(routePlan.etaMins / 60)}h ${routePlan.etaMins % 60}m (opt)` : `${routePlan.etaMins}m (opt)`;
+          if (s.status !== 'Rerouted') {
+            const co2Gain = Math.max(0, Number(routePlan.deltaCo2Kg || 0));
+            const metaCo2 = db.prepare("SELECT value FROM app_meta WHERE key = 'co2SavedKg'").get();
+            db.prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('co2SavedKg', ?)").run(
+              String(Number((Number(metaCo2 ? metaCo2.value : 312) + co2Gain).toFixed(2)))
+            );
+            appendAudit(
+              s.dest_id,
+              shipmentId,
+              'reroute',
+              `${shipmentId} rerouted via ${routePlan.pathLabels.join(' → ')} (${routePlan.modeLabel}, ${co2Gain >= 0 ? '+' : ''}${co2Gain} kg CO₂ saved).`,
+              co2Gain
+            );
+          }
+        } else {
+          eta = 'Rerouted (55m)';
+          speedKmh = Math.round(mode.speedKmh * 1.1);
+          if (s.status !== 'Rerouted') {
+            appendAudit(s.dest_id, shipmentId, 'reroute', `${shipmentId} rerouted via alternate corridor.`, 0);
+          }
         }
       } else if (status === 'Dispatched') {
         speedKmh = mode.speedKmh;
@@ -1265,10 +1365,10 @@ function initDatabase(dbPath, seedConfig) {
 
       db.prepare(`
         UPDATE shipments SET
-          status = ?, progress_pct = ?, eta = ?, current_city = ?, last_update = ?,
+          mode_id = ?, alternate_path = ?, status = ?, progress_pct = ?, eta = ?, current_city = ?, last_update = ?,
           lat = ?, lng = ?, speed_kmh = ?, silent_drop = 0, last_heartbeat = ?, heartbeat_lost = ?
         WHERE shipment_id = ?
-      `).run(status, progressPct, eta, currentCity, nowStr, lat, lng, speedKmh, lastHeartbeat, heartbeatLost, shipmentId);
+      `).run(nextModeId, nextAltPath, status, progressPct, eta, currentCity, nowStr, lat, lng, speedKmh, lastHeartbeat, heartbeatLost, shipmentId);
 
       appendTrackingHistory(shipmentId, {
         progress_pct: progressPct,
@@ -1498,6 +1598,142 @@ function initDatabase(dbPath, seedConfig) {
     loadIntoAppState(appState);
   }
 
+  function updatePoliciesTx(appState, patch = {}) {
+    const merged = seedConfig.normalizePolicies({
+      ...(appState.policies || loadPoliciesYamlFile(seedConfig)),
+      ...patch
+    });
+    runTransaction(() => {
+      db.prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('policiesJson', ?)").run(JSON.stringify(merged));
+      appendAudit(null, null, 'policy_update', `Updated policies: priority=${merged.priority}, maxBudget=₹${merged.maxBudgetPerTransfer}, carbonCap=${merged.carbonCapKg}kg.`, 0);
+    });
+    loadIntoAppState(appState);
+    return appState.policies;
+  }
+
+  function applyOptimizedRouteTx(appState, shipmentId, options = {}) {
+    let appliedRoute = null;
+    runTransaction(() => {
+      const s = db.prepare('SELECT * FROM shipments WHERE shipment_id = ?').get(shipmentId);
+      if (!s) throw new Error(`Shipment ${shipmentId} not found.`);
+      if (s.status === 'Delivered') throw new Error('Delivered orders cannot be rerouted.');
+      const items = db.prepare('SELECT qty_reams FROM shipment_items WHERE shipment_id = ?').all(shipmentId);
+      const shipQty = Math.max(1, items.reduce((sum, it) => sum + Number(it.qty_reams || 0), 0));
+
+      const routePlan = options.routePlan || seedConfig.optimizeRoute(
+        s.origin_id,
+        s.dest_id,
+        shipQty,
+        appState,
+        appState.policies || {},
+        { modeId: s.mode_id }
+      );
+      if (!routePlan) throw new Error('No viable network path found.');
+      appliedRoute = routePlan;
+
+      const now = Date.now();
+      const nowStr = seedConfig.formatTime(new Date(now));
+      const mode = seedConfig.TRANSPORT_MODES[routePlan.modeId] || seedConfig.TRANSPORT_MODES.medium_truck;
+      const etaLabel = routePlan.etaMins >= 60 ? `${Math.floor(routePlan.etaMins / 60)}h ${routePlan.etaMins % 60}m (opt)` : `${routePlan.etaMins}m (opt)`;
+      const co2Gain = Math.max(0, Number(routePlan.deltaCo2Kg || 0));
+
+      db.prepare(`
+        UPDATE shipments SET
+          mode_id = ?, alternate_path = ?, status = 'Rerouted', eta = ?, speed_kmh = ?,
+          silent_drop = 0, last_heartbeat = ?, heartbeat_lost = 0, last_update = ?
+        WHERE shipment_id = ?
+      `).run(routePlan.modeId, JSON.stringify(routePlan.path), etaLabel, mode.speedKmh, now, nowStr, shipmentId);
+
+      if (s.status !== 'Rerouted' && co2Gain > 0) {
+        const metaCo2 = db.prepare("SELECT value FROM app_meta WHERE key = 'co2SavedKg'").get();
+        db.prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('co2SavedKg', ?)").run(
+          String(Number((Number(metaCo2 ? metaCo2.value : 312) + co2Gain).toFixed(2)))
+        );
+      }
+      appendTrackingHistory(shipmentId, {
+        progress_pct: s.progress_pct,
+        lat: s.lat,
+        lng: s.lng,
+        speedKmh: mode.speedKmh,
+        city: s.current_city,
+        status: `Route Applied (${routePlan.pathLabels.join('→')})`,
+        time: nowStr
+      });
+      appendAudit(
+        s.dest_id,
+        shipmentId,
+        'route_optimized',
+        `Applied ${routePlan.pathLabels.join(' → ')} on ${shipmentId} via ${routePlan.modeLabel} (${co2Gain} kg CO₂ saved).`,
+        co2Gain
+      );
+      syncSuppliersFromShipments();
+    });
+    loadIntoAppState(appState);
+    return {
+      shipment: appState.shipments.find((item) => item.id === shipmentId),
+      routePlan: appliedRoute
+    };
+  }
+
+  function evaluateInventoryAlertsTx(appState, now = Date.now()) {
+    const policies = seedConfig.normalizePolicies(appState.policies || {});
+    const alerts = seedConfig.computeInventoryAlerts(appState, policies);
+    const newlyFired = [];
+    const activeKeys = new Set(alerts.map((a) => a.alertKey));
+
+    runTransaction(() => {
+      const existingRows = db.prepare('SELECT * FROM alert_states').all();
+      const byKey = new Map(existingRows.map((r) => [r.alert_key, r]));
+
+      // Clear resolved alerts automatically
+      for (const row of existingRows) {
+        if (!activeKeys.has(row.alert_key) && row.status !== 'healthy') {
+          db.prepare("UPDATE alert_states SET status = 'healthy', resolved_at = ? WHERE alert_key = ?").run(
+            now,
+            row.alert_key
+          );
+          appendAudit(
+            row.branch_id,
+            null,
+            'alert_cleared',
+            `Inventory alert cleared for ${row.sku_id} at ${row.branch_id}.`,
+            0
+          );
+        }
+      }
+
+      // Deduplicate & respect cooldown before firing toast/audit
+      const upsertAlert = db.prepare(`
+        INSERT INTO alert_states (alert_key, branch_id, sku_id, status, last_fired_at, resolved_at)
+        VALUES (?, ?, ?, 'critical', ?, NULL)
+        ON CONFLICT(alert_key) DO UPDATE SET
+          status = 'critical',
+          last_fired_at = excluded.last_fired_at,
+          resolved_at = NULL
+      `);
+
+      for (const a of alerts) {
+        const prev = byKey.get(a.alertKey);
+        const isFirstTime = !prev || prev.status !== 'critical';
+        const cooldownExpired = prev && now - Number(prev.last_fired_at || 0) >= policies.alertCooldownMs;
+        if (isFirstTime || cooldownExpired) {
+          upsertAlert.run(a.alertKey, a.branchId, a.skuId, now);
+          appendAudit(
+            a.branchId,
+            null,
+            'inventory_alert',
+            `Smart Warehouse alert: ${a.product} at ${a.branchName} (${a.daysUntilRunout ?? '0'}d left).`,
+            0
+          );
+          newlyFired.push(a);
+        }
+      }
+    });
+
+    appState.inventoryAlerts = alerts;
+    return newlyFired;
+  }
+
   function resetDatabase(appState) {
     runTransaction(() => {
       db.exec(`
@@ -1507,6 +1743,7 @@ function initDatabase(dbPath, seedConfig) {
         DELETE FROM shipment_items;
         DELETE FROM shipments;
         DELETE FROM branch_inventory;
+        DELETE FROM alert_states;
         DELETE FROM app_meta;
       `);
       seedReferenceData(db, seedConfig);
@@ -1653,6 +1890,9 @@ function initDatabase(dbPath, seedConfig) {
     appendTrackingHistory,
     appendAudit,
     syncBranchInventoryFromShipments,
+    updatePoliciesTx,
+    applyOptimizedRouteTx,
+    evaluateInventoryAlertsTx,
     resetDatabase
   };
 }

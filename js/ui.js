@@ -652,14 +652,18 @@
         return true;
       });
 
-      const actionCount = branchFiltered.filter(
-        (r) => Boolean(r.speedUpShipmentId) || Number(r.suggestedOrderQty || 0) > 0
-      ).length;
+      const actionCount = typeof DM.getActionNeededRestockItems === 'function'
+        ? DM.getActionNeededRestockItems(branchFiltered).length
+        : branchFiltered.filter(
+            (r) => Boolean(r.speedUpShipmentId) || Number(r.suggestedOrderQty || 0) > 0
+          ).length;
 
       let items = this.restockActionOnly
-        ? branchFiltered.filter(
-            (r) => Boolean(r.speedUpShipmentId) || Number(r.suggestedOrderQty || 0) > 0
-          )
+        ? (typeof DM.getActionNeededRestockItems === 'function'
+            ? DM.getActionNeededRestockItems(branchFiltered)
+            : branchFiltered.filter(
+                (r) => Boolean(r.speedUpShipmentId) || Number(r.suggestedOrderQty || 0) > 0
+              ))
         : branchFiltered;
 
       items.sort((a, b) => {
@@ -1275,33 +1279,152 @@
       }, 3200);
     },
 
+    onRebalanceAlert: null,
+    onApplyOptimizedRoute: null,
+
     renderCp4Preview() {
       const el = document.getElementById('cp4AgentSummary');
-      if (!el) return;
+      const alertsBox = document.getElementById('cp4WarehouseAlertsBox');
+      const optShipSel = document.getElementById('cp4OptimizerShipSelect');
+      const optDetailsEl = document.getElementById('cp4RouteOptDetails');
+      const optBtn = document.getElementById('cp4ApplyRouteBtn');
+      const memoCard = document.getElementById('cp4MemoDecisionCard');
+      const memoProv = document.getElementById('cp4MemoProviderBadge');
+
+      const policies = DM.AppState.policies || (DM.DEFAULT_POLICIES || {});
+      const activeId = typeof document !== 'undefined' && document.activeElement ? document.activeElement.id : '';
+
+      const pSel = document.getElementById('cp4PolicyPriority');
+      const pBud = document.getElementById('cp4PolicyMaxBudget');
+      const pCap = document.getElementById('cp4PolicyCarbonCap');
+      const pWd = document.getElementById('cp4PolicyWatchdog');
+      const pPool = document.getElementById('cp4PolicyPool');
+      const pVend = document.getElementById('cp4PolicyBackupVendor');
+      const pBurn = document.getElementById('cp4PolicyAutoBurn');
+      if (pSel && activeId !== 'cp4PolicyPriority') pSel.value = policies.priority || 'carbon';
+      if (pBud && activeId !== 'cp4PolicyMaxBudget') pBud.value = policies.maxBudgetPerTransfer ?? 15000;
+      if (pCap && activeId !== 'cp4PolicyCarbonCap') pCap.value = policies.carbonCapKg ?? 120;
+      if (pWd) pWd.checked = policies.autoFlagHeartbeat !== false;
+      if (pPool) pPool.checked = policies.preferPooling !== false;
+      if (pVend) pVend.checked = policies.criticalVendorGuardrail !== false;
+      if (pBurn) pBurn.checked = Boolean(policies.autoSimulateUsage);
+
+      const actionNeededList = typeof DM.getActionNeededRestockItems === 'function'
+        ? DM.getActionNeededRestockItems(DM.AppState.restockItems || [])
+        : (DM.AppState.restockItems || []).filter((r) => Boolean(r.speedUpShipmentId) || Number(r.suggestedOrderQty || 0) > 0);
+
       const anomalies = (DM.AppState.shipments || []).filter(
         (s) => s.status === 'Missing Anomaly' || s.status === 'Delayed'
       ).length;
-      const urgentSkus = (DM.AppState.restockItems || []).filter(
-        (r) => Boolean(r.speedUpShipmentId) || Number(r.suggestedOrderQty || 0) > 0
-      ).length;
+      const urgentSkus = actionNeededList.length;
       const criticalSuppliers = (DM.AppState.suppliers || []).filter(
         (sup) => sup.trustTier === 'Critical Risk'
       ).length;
 
-      el.innerHTML = `
-        <div class="bg-slate-800/80 border border-slate-700 rounded-lg p-2.5 text-center">
-          <div class="text-[10px] text-slate-400">Shipments Flagged</div>
-          <div class="text-base font-bold font-mono tabular-nums ${anomalies > 0 ? 'text-red-400' : 'text-green-400'} mt-0.5">${anomalies}</div>
-        </div>
-        <div class="bg-slate-800/80 border border-slate-700 rounded-lg p-2.5 text-center">
-          <div class="text-[10px] text-slate-400">Restock Alerts</div>
-          <div class="text-base font-bold font-mono tabular-nums ${urgentSkus > 0 ? 'text-amber-300' : 'text-green-400'} mt-0.5">${urgentSkus}</div>
-        </div>
-        <div class="bg-slate-800/80 border border-slate-700 rounded-lg p-2.5 text-center">
-          <div class="text-[10px] text-slate-400">Critical Vendors</div>
-          <div class="text-base font-bold font-mono tabular-nums ${criticalSuppliers > 0 ? 'text-red-400' : 'text-green-400'} mt-0.5">${criticalSuppliers}</div>
-        </div>
-      `;
+      if (el) {
+        el.innerHTML = `
+          <div class="bg-slate-800/80 border border-slate-700 rounded-lg p-2.5 text-center">
+            <div class="text-[10px] text-slate-400">Shipments Flagged</div>
+            <div class="text-base font-bold font-mono tabular-nums ${anomalies > 0 ? 'text-red-400' : 'text-green-400'} mt-0.5">${anomalies}</div>
+          </div>
+          <div class="bg-slate-800/80 border border-slate-700 rounded-lg p-2.5 text-center">
+            <div class="text-[10px] text-slate-400">Restock Alerts</div>
+            <div class="text-base font-bold font-mono tabular-nums ${urgentSkus > 0 ? 'text-amber-300' : 'text-green-400'} mt-0.5">${urgentSkus}</div>
+          </div>
+          <div class="bg-slate-800/80 border border-slate-700 rounded-lg p-2.5 text-center">
+            <div class="text-[10px] text-slate-400">Critical Vendors</div>
+            <div class="text-base font-bold font-mono tabular-nums ${criticalSuppliers > 0 ? 'text-red-400' : 'text-green-400'} mt-0.5">${criticalSuppliers}</div>
+          </div>
+        `;
+      }
+
+      if (alertsBox) {
+        const invAlerts = Array.isArray(DM.AppState.inventoryAlerts) && DM.AppState.inventoryAlerts.length > 0
+          ? DM.AppState.inventoryAlerts
+          : typeof DM.computeInventoryAlerts === 'function'
+            ? DM.computeInventoryAlerts(DM.AppState, policies)
+            : [];
+        alertsBox.innerHTML = invAlerts.length
+          ? invAlerts
+              .map((a) => {
+                const plan = a.rebalancePlan;
+                const planText = plan
+                  ? `From <b>${plan.originName}</b> (+${plan.surplusReams} surplus) via <span class="font-mono">${plan.route.pathLabels.join('→')}</span>`
+                  : '<span class="text-red-300">No source with safety surplus</span>';
+                return `
+                  <div class="bg-slate-800/80 border ${a.severity === 'critical' ? 'border-red-500/40' : 'border-amber-500/40'} rounded p-2 flex items-center justify-between gap-2 text-[11px]">
+                    <div class="min-w-0">
+                      <div class="font-semibold text-white truncate">${a.branchName} · ${a.product}</div>
+                      <div class="text-[10px] text-slate-300">${a.daysUntilRunout ?? 0}d left · ${planText}</div>
+                    </div>
+                    ${
+                      plan
+                        ? `<button type="button" data-rebalance-key="${a.alertKey}" class="cp4-rebalance-btn px-2 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-semibold transition shrink-0">Auto-Rebalance</button>`
+                        : ''
+                    }
+                  </div>
+                `;
+              })
+              .join('')
+          : '<div class="text-[11px] text-green-400 bg-green-500/10 border border-green-500/30 rounded p-2.5 text-center font-medium">All branch SKU buffers healthy under current policies.</div>';
+
+        alertsBox.querySelectorAll('.cp4-rebalance-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            if (typeof this.onRebalanceAlert === 'function') {
+              this.onRebalanceAlert(btn.dataset.rebalanceKey);
+            }
+          });
+        });
+      }
+
+      if (optShipSel && optDetailsEl && optBtn) {
+        const activeShips = (DM.AppState.shipments || []).filter((s) => s.status !== 'Delivered');
+        const prevVal = optShipSel.value;
+        optShipSel.innerHTML = activeShips
+          .map((s) => `<option value="${s.id}">${s.id} (${s.status})</option>`)
+          .join('');
+        if (prevVal && activeShips.some((s) => s.id === prevVal)) {
+          optShipSel.value = prevVal;
+        } else {
+          const priorityShip = activeShips.find((s) => s.status === 'Missing Anomaly' || s.status === 'Delayed') || activeShips[0];
+          if (priorityShip) optShipSel.value = priorityShip.id;
+        }
+
+        const chosen = activeShips.find((s) => s.id === optShipSel.value);
+        const plan = chosen && typeof DM.optimizeRoute === 'function'
+          ? DM.optimizeRoute(chosen.origin, chosen.dest, chosen.qty, DM.AppState, policies, chosen)
+          : null;
+        if (chosen && plan) {
+          optDetailsEl.innerHTML = `
+            <div class="flex justify-between"><span>Shortest Path:</span><span class="font-mono font-bold text-purple-300">${plan.pathLabels.join(' → ')}</span></div>
+            <div class="flex justify-between"><span>Recommended Mode:</span><span class="text-white font-semibold">${plan.modeLabel}${plan.pooledWithId ? ` (Pool ${plan.pooledWithId})` : ''}</span></div>
+            <div class="flex justify-between"><span>Distance / Cost:</span><span class="font-mono text-slate-300">${plan.distanceKm} km · ₹${plan.costInr}</span></div>
+            <div class="flex justify-between"><span>Savings vs Baseline:</span><span class="font-mono font-semibold text-green-400">${plan.deltaCo2Kg >= 0 ? '+' : ''}${plan.deltaCo2Kg} kg CO₂ · ${plan.deltaEtaMins >= 0 ? '-' : '+'}${Math.abs(plan.deltaEtaMins)}m ETA</span></div>
+          `;
+          optBtn.disabled = false;
+          optBtn.dataset.shipId = chosen.id;
+        } else {
+          optDetailsEl.innerHTML = '<div class="text-slate-400">No active shipment available for route optimization.</div>';
+          optBtn.disabled = true;
+        }
+      }
+
+      if (memoCard) {
+        const dec = DM.AppState.lastMemoDecision;
+        if (dec) {
+          if (memoProv) memoProv.textContent = dec.provider || 'offline-replay';
+          memoCard.innerHTML = `
+            <div class="flex items-center justify-between text-[10px]">
+              <span class="uppercase font-bold text-purple-300 tracking-wider">Agent Decision JSON</span>
+              <span class="font-mono text-slate-400">${dec.provider}</span>
+            </div>
+            <div><span class="text-slate-400 font-semibold">thought:</span> <span class="text-slate-200">${dec.thought}</span></div>
+            <div><span class="text-slate-400 font-semibold">action_taken:</span> <span class="text-green-300 font-semibold">${dec.action_taken}</span></div>
+            <div class="flex flex-wrap gap-1 pt-0.5"><span class="text-slate-400 font-semibold">affected_branches:</span> ${(dec.affected_branches || []).map((b) => `<span class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-[10px] text-blue-300">${b}</span>`).join('') || '<span class="text-slate-400">none</span>'}</div>
+            <div class="font-mono text-[10px] text-amber-300 bg-slate-900 rounded p-1.5 border border-slate-700">sdg_delta: ${JSON.stringify(dec.sdg_delta || {})}</div>
+          `;
+        }
+      }
     }
   };
 })(window);

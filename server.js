@@ -457,6 +457,194 @@ function createTelemetryServer(options = {}) {
       return sendJson(res, 200, { snapshot });
     }
 
+    if (req.method === 'POST' && urlPath === '/api/policies') {
+      try {
+        const body = await readJsonBody(req);
+        const policies = dbLayer.updatePoliciesTx(AppState, body || {});
+        AppState.addLog(
+          `Policies updated: <b>${policies.priority}</b> priority, cap ₹${policies.maxBudgetPerTransfer} / ${policies.carbonCapKg} kg CO₂.`,
+          'reroute'
+        );
+        const toast = { title: 'Policies Updated', message: `Priority: ${policies.priority} · CO₂ Cap: ${policies.carbonCapKg} kg.`, type: 'info' };
+        const snapshot = AppState.getSnapshot();
+        broadcastSse('snapshot', { snapshot, toast });
+        return sendJson(res, 200, { policies, snapshot, toast });
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/warehouse/rebalance') {
+      try {
+        const body = await readJsonBody(req);
+        const alerts = AppState.inventoryAlerts || DM.computeInventoryAlerts(AppState, AppState.policies);
+        const targetAlert = (body.alertKey && alerts.find((a) => a.alertKey === body.alertKey)) || alerts[0];
+        if (!targetAlert) {
+          return sendJson(res, 400, { error: 'No active low-stock or run-out alerts require rebalancing.' });
+        }
+        const plan = targetAlert.rebalancePlan;
+        if (!plan) {
+          return sendJson(res, 400, { error: `No branch holds sufficient surplus above safety buffer for ${targetAlert.product}.` });
+        }
+        const suppliers = Array.isArray(AppState.suppliers) ? AppState.suppliers : [];
+        const trustedCarrier = (suppliers.find((s) => s.trustTier === 'Trusted') || { name: 'Dunder Fleet Express' }).name;
+        const created = dbLayer.createOrderTx(AppState, {
+          origin: plan.originId,
+          dest: targetAlert.branchId,
+          qty: targetAlert.qtyRecommended,
+          productType: targetAlert.productType,
+          product: targetAlert.product,
+          skuId: targetAlert.skuId,
+          modeId: plan.route.modeId,
+          carrier: trustedCarrier,
+          alternatePath: plan.route.path,
+          sdgOverrideFlag: false
+        });
+        dbLayer.evaluateInventoryAlertsTx(AppState, Date.now());
+        AppState.addLog(
+          `Auto-Rebalance <strong>${created.id}</strong>: ${targetAlert.qtyRecommended} ${targetAlert.product} from ${plan.originName} → ${targetAlert.branchName} (${plan.route.pathLabels.join(' → ')}).`,
+          'reroute'
+        );
+        const toast = { title: 'Auto-Rebalance Dispatched', message: `${created.id}: ${plan.originName} → ${targetAlert.branchName}`, type: 'reroute' };
+        const snapshot = AppState.getSnapshot();
+        broadcastSse('snapshot', { snapshot, toast });
+        return sendJson(res, 201, { shipment: created, plan, snapshot, toast });
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+    }
+
+    const applyRouteMatch = urlPath.match(/^\/api\/shipments\/([^/]+)\/apply-route$/);
+    if (req.method === 'POST' && applyRouteMatch) {
+      try {
+        const shipmentId = decodeURIComponent(applyRouteMatch[1]);
+        const body = await readJsonBody(req);
+        const result = dbLayer.applyOptimizedRouteTx(AppState, shipmentId, { routePlan: body.routePlan });
+        AppState.addLog(
+          `<strong>${shipmentId}</strong> route optimized: ${result.routePlan.pathLabels.join(' → ')} (${result.routePlan.modeLabel}, ${result.routePlan.deltaCo2Kg >= 0 ? '+' : ''}${result.routePlan.deltaCo2Kg} kg CO₂).`,
+          'reroute'
+        );
+        const toast = {
+          title: `Route Applied (${shipmentId})`,
+          message: `${result.routePlan.pathLabels.join(' → ')} · ${result.routePlan.deltaCo2Kg} kg CO₂ delta`,
+          type: 'reroute'
+        };
+        const snapshot = AppState.getSnapshot();
+        broadcastSse('snapshot', { snapshot, toast });
+        return sendJson(res, 200, { ...result, snapshot, toast });
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && (urlPath === '/memo' || urlPath === '/api/memo')) {
+      try {
+        const body = await readJsonBody(req);
+        const memo = String(body.memo || '').trim();
+        if (!memo) {
+          return sendJson(res, 400, { error: 'Please enter an operational memo for the agent.' });
+        }
+
+        let decision = null;
+        // 1. Optional Gemini primary -> Groq fallback -> Deterministic Offline Replay
+        const geminiKey = process.env.GEMINI_API_KEY;
+        const groqKey = process.env.GROQ_API_KEY;
+        const summaryPrompt = `You are the Dunder Mifflin Supply Chain Agent. Policies: ${JSON.stringify(AppState.policies)}. Alerts: ${JSON.stringify((AppState.inventoryAlerts || []).slice(0, 4).map((a) => ({ branch: a.branchId, product: a.product, daysLeft: a.daysUntilRunout })))}. Shipments: ${JSON.stringify(AppState.shipments.slice(0, 8).map((s) => ({ id: s.id, origin: s.origin, dest: s.dest, status: s.status, carrier: s.carrier })))}. Memo: "${memo}". Return ONLY JSON with keys: thought, action_taken, affected_branches (array of branch ids), sdg_delta (object with sdg9, sdg12, sdg13).`;
+
+        if (geminiKey && typeof fetch === 'function') {
+          try {
+            const gRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ contents: [{ parts: [{ text: summaryPrompt }] }] })
+            });
+            if (gRes.ok) {
+              const gJson = await gRes.json();
+              const text = gJson?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+              const m = text.match(/\{[\s\S]*\}/);
+              if (m) {
+                const parsed = JSON.parse(m[0]);
+                const fallbackExec = DM.interpretMemoOffline(memo, AppState);
+                decision = { ...fallbackExec, ...parsed, provider: 'gemini-2.5-flash', execution: fallbackExec.execution };
+              }
+            }
+          } catch {
+            // Fall through to Groq
+          }
+        }
+
+        if (!decision && groqKey && typeof fetch === 'function') {
+          try {
+            const qRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${groqKey}` },
+              body: JSON.stringify({
+                model: 'llama-3.3-70b-versatile',
+                messages: [{ role: 'user', content: summaryPrompt }],
+                temperature: 0.1
+              })
+            });
+            if (qRes.ok) {
+              const qJson = await qRes.json();
+              const text = qJson?.choices?.[0]?.message?.content || '';
+              const m = text.match(/\{[\s\S]*\}/);
+              if (m) {
+                const parsed = JSON.parse(m[0]);
+                const fallbackExec = DM.interpretMemoOffline(memo, AppState);
+                decision = { ...fallbackExec, ...parsed, provider: 'groq-llama-3.3-70b', execution: fallbackExec.execution };
+              }
+            }
+          } catch {
+            // Fall through to deterministic offline replay
+          }
+        }
+
+        if (!decision) {
+          decision = DM.interpretMemoOffline(memo, AppState);
+        }
+
+        // Execute constraint-checked DB transaction atomically
+        const exec = decision.execution || { type: 'none' };
+        if (exec.type === 'apply_route' && exec.shipmentId) {
+          dbLayer.applyOptimizedRouteTx(AppState, exec.shipmentId, { routePlan: exec.routePlan });
+        } else if (exec.type === 'rebalance' && exec.origin && exec.dest) {
+          const suppliers = Array.isArray(AppState.suppliers) ? AppState.suppliers : [];
+          const trustedCarrier = (suppliers.find((s) => s.trustTier === 'Trusted') || { name: 'Dunder Fleet Express' }).name;
+          dbLayer.createOrderTx(AppState, {
+            origin: exec.origin,
+            dest: exec.dest,
+            qty: exec.qty,
+            productType: exec.productType,
+            product: exec.product,
+            skuId: exec.skuId,
+            modeId: exec.modeId,
+            carrier: trustedCarrier,
+            alternatePath: exec.alternatePath
+          });
+          dbLayer.evaluateInventoryAlertsTx(AppState, Date.now());
+        } else if (exec.type === 'policy' && exec.patch) {
+          dbLayer.updatePoliciesTx(AppState, exec.patch);
+        }
+
+        const cleanCard = {
+          provider: decision.provider,
+          thought: decision.thought,
+          action_taken: decision.action_taken,
+          affected_branches: decision.affected_branches || [],
+          sdg_delta: decision.sdg_delta || {},
+          trace: decision.trace || []
+        };
+        AppState.lastMemoDecision = cleanCard;
+        AppState.addLog(`CP4 Agent [${cleanCard.provider}]: ${cleanCard.action_taken}`, 'reroute');
+        const toast = { title: 'CP4 Agent Executed', message: cleanCard.action_taken, type: 'reroute' };
+        const snapshot = AppState.getSnapshot();
+        broadcastSse('snapshot', { snapshot, toast });
+        return sendJson(res, 200, { ...cleanCard, snapshot, toast });
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+    }
+
     if (req.method === 'POST' && urlPath === '/api/reset') {
       dbLayer.resetDatabase(AppState);
       AppState.logs = [];
@@ -478,13 +666,23 @@ function createTelemetryServer(options = {}) {
   const tickHandle = setInterval(() => {
     if (!AppState.isSimRunning) return;
     try {
-      const events = AppState.stepSimulation(Date.now());
+      const now = Date.now();
+      const events = AppState.stepSimulation(now);
       events.forEach((ev) => AppState.addLog(ev.message, ev.type));
       dbLayer.applySimulationEventsTx(AppState, events);
+      const firedAlerts = dbLayer.evaluateInventoryAlertsTx(AppState, now);
+      firedAlerts.forEach((a) => {
+        AppState.addLog(
+          `ALERT: <strong>${a.product}</strong> at ${a.branchName} (${a.daysUntilRunout ?? '0'}d left) — auto-rebalance available from ${a.rebalancePlan ? a.rebalancePlan.originName : 'reserve'}.`,
+          'delay'
+        );
+      });
       const alertEvent = events.find((e) => e.type === 'missing');
       const toast = alertEvent
         ? { title: 'Watchdog Alert!', message: `${alertEvent.id} missed GPS heartbeat.`, type: 'missing' }
-        : null;
+        : firedAlerts.length > 0
+          ? { title: 'Smart Warehouse Alert', message: `${firedAlerts[0].product} low at ${firedAlerts[0].branchName}.`, type: 'delay' }
+          : null;
       broadcastSse('tick', { snapshot: AppState.getSnapshot(), toast });
     } catch {
       try {

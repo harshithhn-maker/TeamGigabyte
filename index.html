@@ -593,55 +593,122 @@
       </div>
     </section>
 
-    <!-- Row 5: CP4 Agentic AI & Policy Engine -->
+    <!-- Row 5: CP4 Smart Warehouse, Route Optimizer & Agentic AI Console -->
     <section id="cp4AgentSection" data-checkpoint="cp4" class="bg-slate-800 border border-slate-700 rounded-xl p-4 space-y-4 pb-5">
       <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2">
         <div>
           <div class="flex items-center gap-2 flex-wrap">
-            <h2 class="text-sm font-semibold text-white">Agentic AI &amp; Policy Governance</h2>
-            <span class="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded bg-purple-500/20 text-purple-300 border border-purple-500/30">CP4 · Policy Loop</span>
+            <h2 class="text-sm font-semibold text-white">Smart Warehouse, Route Optimizer &amp; Agentic AI Console</h2>
+            <span class="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded bg-purple-500/20 text-purple-300 border border-purple-500/30">CP4 · Policy &amp; Graph Engine</span>
           </div>
-          <p class="text-[11px] text-slate-400">Constraint toggles (<span class="font-mono text-slate-300">policies.yaml</span>) and Memo-to-Action triage console ready for Checkpoint 4 automation.</p>
+          <p class="text-[11px] text-slate-400">Live inventory threshold monitor, deterministic <span class="font-mono text-slate-300">NETWORK_EDGES</span> shortest-path optimizer, and Memo-to-Action execution.</p>
         </div>
-        <span class="text-[10px] font-mono px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-purple-300 self-start">Standby · Checkpoint 4</span>
+        <span id="cp4LiveStatusBadge" class="text-[10px] font-mono px-2.5 py-1 rounded bg-green-500/15 border border-green-500/40 text-green-300 self-start">ACTIVE · policies.yaml</span>
       </div>
 
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+      <div class="grid grid-cols-1 xl:grid-cols-3 gap-4 text-xs">
+        <!-- Column 1: Operational Constraint Policies (policies.yaml) -->
         <div class="bg-slate-900 border border-slate-700 rounded-lg p-3 space-y-2.5">
-          <div class="font-semibold text-white">Operational Constraint Policies (<span class="font-mono text-slate-300">policies.yaml</span>)</div>
+          <div class="font-semibold text-white flex items-center justify-between">
+            <span>Operational Constraint Policies (<span class="font-mono text-slate-300">policies.yaml</span>)</span>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label for="cp4PolicyPriority" class="block text-[10px] text-slate-400 mb-0.5">Priority</label>
+              <select id="cp4PolicyPriority" class="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1.5 text-white text-xs">
+                <option value="carbon">Carbon</option>
+                <option value="cost">Cost</option>
+                <option value="speed">Speed</option>
+              </select>
+            </div>
+            <div>
+              <label for="cp4PolicyMaxBudget" class="block text-[10px] text-slate-400 mb-0.5">Max Budget (₹)</label>
+              <input id="cp4PolicyMaxBudget" type="number" min="500" step="500" value="15000" class="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1.5 font-mono tabular-nums text-white text-xs" />
+            </div>
+            <div>
+              <label for="cp4PolicyCarbonCap" class="block text-[10px] text-slate-400 mb-0.5">CO₂ Cap (kg)</label>
+              <input id="cp4PolicyCarbonCap" type="number" min="5" step="5" value="120" class="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1.5 font-mono tabular-nums text-white text-xs" />
+            </div>
+          </div>
+
           <label class="flex items-center justify-between gap-2 bg-slate-800/70 border border-slate-700 rounded px-3 py-2 cursor-pointer">
             <div>
               <div class="font-medium text-slate-200">Heartbeat Watchdog Auto-Flag (&gt;12s)</div>
-              <div class="text-[11px] text-slate-400">Trigger Missing Anomaly when telemetry drops</div>
+              <div class="text-[10px] text-slate-400">Trigger Missing Anomaly when telemetry drops</div>
             </div>
             <input id="cp4PolicyWatchdog" type="checkbox" checked class="accent-blue-500 w-4 h-4" />
           </label>
           <label class="flex items-center justify-between gap-2 bg-slate-800/70 border border-slate-700 rounded px-3 py-2 cursor-pointer">
             <div>
               <div class="font-medium text-slate-200">Prefer Same-Corridor Trip Pooling</div>
-              <div class="text-[11px] text-slate-400">Split CO₂e when spare truck/rail capacity exists</div>
+              <div class="text-[10px] text-slate-400">Split CO₂e when spare capacity exists</div>
             </div>
             <input id="cp4PolicyPool" type="checkbox" checked class="accent-purple-500 w-4 h-4" />
           </label>
           <label class="flex items-center justify-between gap-2 bg-slate-800/70 border border-slate-700 rounded px-3 py-2 cursor-pointer">
             <div>
-              <div class="font-medium text-slate-200">Critical Risk Carrier Reroute Guardrail (&lt;60)</div>
-              <div class="text-[11px] text-slate-400">Recommend highest-scoring Trusted backup vendor</div>
+              <div class="font-medium text-slate-200">Critical Risk Carrier Reroute (&lt;60)</div>
+              <div class="text-[10px] text-slate-400">Recommend highest-scoring Trusted backup vendor</div>
             </div>
             <input id="cp4PolicyBackupVendor" type="checkbox" checked class="accent-green-500 w-4 h-4" />
           </label>
+          <label class="flex items-center justify-between gap-2 bg-slate-800/70 border border-slate-700 rounded px-3 py-2 cursor-pointer">
+            <div>
+              <div class="font-medium text-slate-200">Auto-Simulate Usage (Optional)</div>
+              <div class="text-[10px] text-slate-400">OFF by default so demo stock stays stable</div>
+            </div>
+            <input id="cp4PolicyAutoBurn" type="checkbox" class="accent-amber-500 w-4 h-4" />
+          </label>
         </div>
 
-        <div class="bg-slate-900 border border-slate-700 rounded-lg p-3 flex flex-col justify-between space-y-3">
-          <div>
+        <!-- Column 2: Smart Warehouse Alerts & NETWORK_EDGES Route Optimizer -->
+        <div class="bg-slate-900 border border-slate-700 rounded-lg p-3 space-y-3 flex flex-col justify-between">
+          <div class="space-y-2.5">
             <div class="flex items-center justify-between gap-2">
-              <span class="font-semibold text-white">Agentic AI Memo-to-Action Console</span>
-              <span class="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-slate-300">CP4 Placeholder</span>
+              <span class="font-semibold text-white">Smart Warehouse Inventory Monitor</span>
+              <span class="text-[10px] font-mono text-slate-400">Surplus-Safe Rebalance</span>
             </div>
-            <p class="text-[11px] text-slate-400 mt-1">Monitors live SSE state for delayed/missing shipments, low-stock SKUs, and Critical Risk carriers to propose constraint-checked actions once CP4 LLM/policy hooks are enabled.</p>
+            <div id="cp4WarehouseAlertsBox" class="space-y-1.5 max-h-40 overflow-y-auto">
+              <!-- Populated dynamically -->
+            </div>
           </div>
-          <div id="cp4AgentSummary" class="grid grid-cols-3 gap-2">
-            <!-- Populated live from AppState -->
+
+          <div class="border-t border-slate-800 pt-2.5 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-semibold text-white">NETWORK_EDGES Route Optimizer</span>
+              <select id="cp4OptimizerShipSelect" class="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-[11px] font-mono text-white"></select>
+            </div>
+            <div id="cp4RouteOptDetails" class="bg-slate-800/80 border border-slate-700 rounded p-2.5 text-[11px] text-slate-200 space-y-1">
+              <!-- Populated dynamically -->
+            </div>
+            <button id="cp4ApplyRouteBtn" type="button" class="w-full py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-semibold transition">
+              Apply Route to Shipment &amp; Map
+            </button>
+          </div>
+        </div>
+
+        <!-- Column 3: Agentic AI Memo-to-Action Console -->
+        <div class="bg-slate-900 border border-slate-700 rounded-lg p-3 space-y-3 flex flex-col justify-between">
+          <div class="space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-semibold text-white">Agentic AI Memo-to-Action</span>
+              <span id="cp4MemoProviderBadge" class="px-2 py-0.5 rounded bg-blue-500/15 border border-blue-500/30 text-[10px] font-mono text-blue-300">Gemini → Groq → Replay</span>
+            </div>
+            <div id="cp4AgentSummary" class="grid grid-cols-3 gap-2">
+              <!-- Populated live from AppState using single-source Restock Alerts count -->
+            </div>
+            <form id="cp4MemoForm" class="space-y-2">
+              <label for="cp4MemoInput" class="block text-[10px] text-slate-400 font-medium">Operational Memo / Dispatch Instruction</label>
+              <div class="flex gap-2">
+                <input id="cp4MemoInput" type="text" placeholder="e.g. Reroute DM-103 avoiding Hubballi delay or rebalance Mysuru" class="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white placeholder-slate-500 focus:outline-none focus:border-purple-500" />
+                <button id="cp4MemoSubmitBtn" type="submit" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold transition shrink-0">Run Agent</button>
+              </div>
+            </form>
+          </div>
+
+          <div id="cp4MemoDecisionCard" class="bg-slate-800/80 border border-slate-700 rounded-lg p-2.5 text-[11px] space-y-1.5">
+            <div class="text-slate-400">Enter an operational memo above or click an example to execute a constraint-checked agent action.</div>
           </div>
         </div>
       </div>

@@ -11,6 +11,60 @@
     });
   };
 
+  UI.onRebalanceAlert = (alertKey) => {
+    Telemetry.rebalanceWarehouse(alertKey).catch((err) => {
+      UI.showToast('Rebalance Error', err.message, 'missing');
+    });
+  };
+
+  // CP4 Policy Controls, Route Optimizer & Memo Agent Bindings
+  function readPolicyFormValues() {
+    return {
+      priority: document.getElementById('cp4PolicyPriority').value,
+      maxBudgetPerTransfer: parseInt(document.getElementById('cp4PolicyMaxBudget').value, 10) || 15000,
+      carbonCapKg: parseInt(document.getElementById('cp4PolicyCarbonCap').value, 10) || 120,
+      autoFlagHeartbeat: document.getElementById('cp4PolicyWatchdog').checked,
+      preferPooling: document.getElementById('cp4PolicyPool').checked,
+      criticalVendorGuardrail: document.getElementById('cp4PolicyBackupVendor').checked,
+      autoSimulateUsage: document.getElementById('cp4PolicyAutoBurn').checked
+    };
+  }
+  ['cp4PolicyPriority', 'cp4PolicyMaxBudget', 'cp4PolicyCarbonCap', 'cp4PolicyWatchdog', 'cp4PolicyPool', 'cp4PolicyBackupVendor', 'cp4PolicyAutoBurn'].forEach((id) => {
+    document.getElementById(id).addEventListener('change', () => {
+      Telemetry.updatePolicies(readPolicyFormValues()).catch((err) => {
+        UI.showToast('Policy Error', err.message, 'missing');
+      });
+    });
+  });
+
+  document.getElementById('cp4OptimizerShipSelect').addEventListener('change', () => {
+    UI.renderCp4Preview();
+  });
+
+  document.getElementById('cp4ApplyRouteBtn').addEventListener('click', () => {
+    const shipId = document.getElementById('cp4ApplyRouteBtn').dataset.shipId;
+    if (!shipId) return;
+    Telemetry.applyOptimizedRoute(shipId).catch((err) => {
+      UI.showToast('Optimizer Error', err.message, 'missing');
+    });
+  });
+
+  document.getElementById('cp4MemoForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = document.getElementById('cp4MemoInput');
+    const memo = (input.value || '').trim();
+    if (!memo) {
+      UI.showToast('Enter Memo', 'Type an operational instruction for the CP4 agent.', 'info');
+      return;
+    }
+    try {
+      await Telemetry.submitMemo(memo);
+      input.value = '';
+    } catch (err) {
+      UI.showToast('Agent Error', err.message, 'missing');
+    }
+  });
+
   NetworkMap.onOpenTracking = (shipmentId) => {
     UI.openTrackingDrawer(shipmentId);
   };
@@ -309,10 +363,15 @@
   UI.onPrefillOrder = ({ dest, productType, product, qty }) => {
     syncExpectedDateBounds();
     UI.populateProductDropdowns('formProductType', 'formProduct', productType, product);
-    UI.populateTransportModeDropdown();
-    formOrigin.value = dest === 'central' ? 'hubballi' : 'central';
+    const reqQty = Math.max(1, qty || 25);
+    const skuId = DM.resolveSku ? DM.resolveSku(product, productType) : null;
+    const bestSource = typeof DM.pickBestSurplusOrigin === 'function'
+      ? DM.pickBestSurplusOrigin(dest, skuId, product, reqQty, AppState, AppState.policies)
+      : null;
+    UI.populateTransportModeDropdown(bestSource && bestSource.route ? bestSource.route.modeId : undefined);
+    formOrigin.value = bestSource ? bestSource.originId : (dest === 'central' ? 'mysuru' : 'central');
     formDest.value = dest;
-    document.getElementById('formQty').value = Math.max(1, qty || 25);
+    document.getElementById('formQty').value = reqQty;
     modal.classList.remove('hidden');
     refreshDispatchPreview();
   };

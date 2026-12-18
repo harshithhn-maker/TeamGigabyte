@@ -365,6 +365,97 @@
       if (this.onToast) this.onToast('Usage Logged', `${updated.product}: avg ${updated.avgDailyUsage}/day.`, 'info');
       if (this.onUpdate) this.onUpdate();
       return { item: updated };
+    },
+
+    async updatePolicies(patch) {
+      if (this.mode === 'sse') {
+        return this.postJson('/api/policies', patch);
+      }
+      const policies = DM.AppState.updatePolicies(patch);
+      DM.AppState.addLog(`Policies updated: priority=${policies.priority}, carbonCap=${policies.carbonCapKg}kg.`, 'reroute');
+      this.broadcastLocalSnapshot();
+      if (this.onToast) this.onToast('Policies Updated', `Priority: ${policies.priority} · CO₂ Cap: ${policies.carbonCapKg} kg.`, 'info');
+      if (this.onUpdate) this.onUpdate();
+      return { policies };
+    },
+
+    async rebalanceWarehouse(alertKey) {
+      if (this.mode === 'sse') {
+        return this.postJson('/api/warehouse/rebalance', { alertKey });
+      }
+      const alerts = DM.AppState.inventoryAlerts || DM.computeInventoryAlerts(DM.AppState, DM.AppState.policies);
+      const target = (alertKey && alerts.find((a) => a.alertKey === alertKey)) || alerts[0];
+      if (!target || !target.rebalancePlan) {
+        throw new Error('No eligible surplus source branch above safety buffer.');
+      }
+      const created = DM.AppState.addShipment({
+        origin: target.rebalancePlan.originId,
+        dest: target.branchId,
+        qty: target.qtyRecommended,
+        productType: target.productType,
+        product: target.product,
+        skuId: target.skuId,
+        modeId: target.rebalancePlan.route.modeId,
+        carrier: 'Dunder Fleet Express'
+      });
+      created.alternatePath = target.rebalancePlan.route.path;
+      DM.AppState.recomputeAlerts();
+      DM.AppState.addLog(`Auto-Rebalance <strong>${created.id}</strong>: ${target.rebalancePlan.originName} → ${target.branchName}.`, 'reroute');
+      this.broadcastLocalSnapshot();
+      if (this.onToast) this.onToast('Auto-Rebalance Dispatched', `${created.id}: ${target.rebalancePlan.originName} → ${target.branchName}`, 'reroute');
+      if (this.onUpdate) this.onUpdate();
+      return { shipment: created };
+    },
+
+    async applyOptimizedRoute(shipmentId, routePlan) {
+      if (this.mode === 'sse') {
+        return this.postJson(`/api/shipments/${encodeURIComponent(shipmentId)}/apply-route`, { routePlan });
+      }
+      const res = DM.AppState.applyOptimizedRoute(shipmentId, { routePlan });
+      DM.AppState.addLog(`<strong>${shipmentId}</strong> route optimized (${res.routePlan.pathLabels.join(' → ')}).`, 'reroute');
+      this.broadcastLocalSnapshot();
+      if (this.onToast) this.onToast(`Route Applied (${shipmentId})`, `${res.routePlan.pathLabels.join(' → ')}`, 'reroute');
+      if (this.onUpdate) this.onUpdate();
+      return res;
+    },
+
+    async submitMemo(memo) {
+      if (this.mode === 'sse') {
+        return this.postJson('/memo', { memo });
+      }
+      const decision = DM.interpretMemoOffline(memo, DM.AppState);
+      const exec = decision.execution || { type: 'none' };
+      if (exec.type === 'apply_route' && exec.shipmentId) {
+        DM.AppState.applyOptimizedRoute(exec.shipmentId, { routePlan: exec.routePlan });
+      } else if (exec.type === 'rebalance' && exec.origin && exec.dest) {
+        const created = DM.AppState.addShipment({
+          origin: exec.origin,
+          dest: exec.dest,
+          qty: exec.qty,
+          productType: exec.productType,
+          product: exec.product,
+          skuId: exec.skuId,
+          modeId: exec.modeId,
+          carrier: 'Dunder Fleet Express'
+        });
+        created.alternatePath = exec.alternatePath;
+      } else if (exec.type === 'policy' && exec.patch) {
+        DM.AppState.updatePolicies(exec.patch);
+      }
+      const clean = {
+        provider: decision.provider,
+        thought: decision.thought,
+        action_taken: decision.action_taken,
+        affected_branches: decision.affected_branches || [],
+        sdg_delta: decision.sdg_delta || {},
+        trace: decision.trace || []
+      };
+      DM.AppState.lastMemoDecision = clean;
+      DM.AppState.recomputeAlerts();
+      this.broadcastLocalSnapshot();
+      if (this.onToast) this.onToast('CP4 Agent Executed', clean.action_taken, 'reroute');
+      if (this.onUpdate) this.onUpdate();
+      return clean;
     }
   };
 })(window);

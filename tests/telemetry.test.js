@@ -516,3 +516,81 @@ test('CP3 Supplier Scorecard tracks reliability tiers, upgrades pre-CP3 DBs, and
   assert.equal(malnadAfter.onTimeRatePct, 100);
   assert.equal(malnadAfter.trustTier, 'Trusted');
 });
+
+test('CP4 policies, NETWORK_EDGES shortest-path optimizer, surplus auto-rebalance, cooldowns, and /memo agent', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-cp4-'));
+  const dbPath = path.join(tmpDir, 'shipments.db');
+
+  const server = createTelemetryServer({ tickIntervalMs: 5000, dbPath, maxSseClients: 2 });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  // 1. Single Source of Truth: getActionNeededRestockItems matches snapshot.inventoryAlerts
+  const stRes = await requestJson(baseUrl, 'GET', '/api/state');
+  assert.equal(stRes.status, 200);
+  assert.equal(stRes.data.policies.autoSimulateUsage, false);
+  const actionCount = globalThis.DM.getActionNeededRestockItems(stRes.data.restockItems).length;
+  assert.equal(actionCount, stRes.data.inventoryAlerts.length);
+
+  // 2. NETWORK_EDGES optimizer picks an alternate path around Missing Anomaly corridor (mangaluru -> hubballi)
+  const routePlan = globalThis.DM.optimizeRoute('mangaluru', 'hubballi', 300, stRes.data, stRes.data.policies, {
+    modeId: 'medium_truck'
+  });
+  assert.ok(routePlan);
+  assert.ok(Array.isArray(routePlan.path) && routePlan.path.length >= 2);
+  // Because mangaluru <-> hubballi carries DM-103 (Missing Anomaly, 4.5x), optimizer prefers multi-hop bypass via mysuru
+  assert.ok(routePlan.path.length > 2);
+
+  // 3. Apply Route persists alternatePath & deltaCo2Kg atomically
+  const applyRes = await requestJson(baseUrl, 'POST', '/api/shipments/DM-103/apply-route', {});
+  assert.equal(applyRes.status, 200);
+  assert.equal(applyRes.data.shipment.status, 'Rerouted');
+  assert.ok(Array.isArray(applyRes.data.shipment.alternatePath) && applyRes.data.shipment.alternatePath.length > 2);
+
+  // 4. Policy update & Surplus-Safe Auto-Rebalance
+  const polRes = await requestJson(baseUrl, 'POST', '/api/policies', {
+    priority: 'speed',
+    maxBudgetPerTransfer: 25000,
+    carbonCapKg: 200
+  });
+  assert.equal(polRes.status, 200);
+  assert.equal(polRes.data.policies.priority, 'speed');
+
+  const topAlert = polRes.data.snapshot.inventoryAlerts[0];
+  if (topAlert && topAlert.rebalancePlan) {
+    assert.ok(topAlert.rebalancePlan.surplusReams >= topAlert.qtyRecommended);
+    const rebRes = await requestJson(baseUrl, 'POST', '/api/warehouse/rebalance', {
+      alertKey: topAlert.alertKey
+    });
+    assert.equal(rebRes.status, 201);
+    assert.equal(rebRes.data.shipment.origin, topAlert.rebalancePlan.originId);
+    assert.equal(rebRes.data.shipment.dest, topAlert.branchId);
+  }
+
+  // 5. /memo endpoint returns structured JSON decision card and updates snapshot
+  const memoRes = await requestJson(baseUrl, 'POST', '/memo', {
+    memo: 'Expedite DM-102 around delayed corridor and prioritize cost'
+  });
+  assert.equal(memoRes.status, 200);
+  assert.ok(typeof memoRes.data.thought === 'string' && memoRes.data.thought.length > 5);
+  assert.ok(typeof memoRes.data.action_taken === 'string' && memoRes.data.action_taken.length > 5);
+  assert.ok(Array.isArray(memoRes.data.affected_branches));
+  assert.ok(memoRes.data.sdg_delta && typeof memoRes.data.sdg_delta === 'object');
+  assert.ok(memoRes.data.snapshot.lastMemoDecision);
+
+  // 6. Alert deduplication cooldown fires once then suppresses repeats inside alertCooldownMs
+  const dbLayer = initDatabase(path.join(tmpDir, 'cooldown.db'), globalThis.DM);
+  const localState = globalThis.DM.AppState.reset();
+  dbLayer.loadIntoAppState(localState);
+  const firstFire = dbLayer.evaluateInventoryAlertsTx(localState, 1000000);
+  const secondFire = dbLayer.evaluateInventoryAlertsTx(localState, 1005000);
+  assert.ok(firstFire.length > 0);
+  assert.equal(secondFire.length, 0);
+  dbLayer.db.close();
+});
