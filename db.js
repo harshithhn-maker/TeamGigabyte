@@ -1570,6 +1570,15 @@ function initDatabase(dbPath, seedConfig) {
       );
     }
 
+    if (appState.policies && appState.policies.autoSimulateUsage && Array.isArray(appState.restockItems)) {
+      const updateStock = db.prepare('UPDATE branch_inventory SET stock_on_hand = ?, updated_at = ? WHERE branch_id = ? AND sku_id = ?');
+      const now = Date.now();
+      for (const r of appState.restockItems) {
+        const skuId = r.skuId || seedConfig.resolveSku(r.product, r.productType);
+        updateStock.run(Math.max(0, Math.round(Number(r.stockOnHand || 0))), now, r.branchId, skuId);
+      }
+    }
+
     const upsertMeta = db.prepare('INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)');
     upsertMeta.run('nextIdNum', String(appState.nextIdNum));
     upsertMeta.run('unitsRebalanced', String(appState.unitsRebalanced));
@@ -1758,6 +1767,7 @@ function initDatabase(dbPath, seedConfig) {
       syncSuppliersFromShipments();
     });
     loadIntoAppState(appState);
+    appState.lastMemoDecision = null;
   }
 
   function seedBranchBaseInventory(database, cfg, ignoreExisting) {

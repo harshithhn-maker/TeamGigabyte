@@ -13,6 +13,7 @@
     onToast: null,
     onTransportChange: null,
     mode: 'local', // 'sse' | 'local'
+    seenToastIds: new Set(),
 
     isHttpOrigin() {
       return (
@@ -64,7 +65,17 @@
         DM.AppState.applySnapshot(payload.snapshot);
       }
       if (payload.toast && typeof this.onToast === 'function') {
-        this.onToast(payload.toast.title, payload.toast.message, payload.toast.type);
+        const tid = payload.toast.id;
+        if (!tid || !this.seenToastIds.has(tid)) {
+          if (tid) {
+            this.seenToastIds.add(tid);
+            if (this.seenToastIds.size > 120) {
+              const oldest = this.seenToastIds.values().next().value;
+              this.seenToastIds.delete(oldest);
+            }
+          }
+          this.onToast(payload.toast.title, payload.toast.message, payload.toast.type);
+        }
       }
       if (typeof this.onUpdate === 'function') {
         this.onUpdate();
@@ -189,13 +200,13 @@
         throw new Error(err.error || `Request failed (${res.status})`);
       }
       const data = await res.json();
-      // Update immediately and share across follower tabs even if SSE tick is 1s away
+      // Update immediately and share snapshot across follower tabs (SSE delivers toast once)
       if (data && data.snapshot) {
         this.applyIncomingPayload({ snapshot: data.snapshot, toast: data.toast });
         if (this.channel) {
           this.channel.postMessage({
             type: 'sse_payload',
-            payload: { snapshot: data.snapshot, toast: data.toast }
+            payload: { snapshot: data.snapshot }
           });
         }
       }
@@ -372,6 +383,13 @@
         return this.postJson('/api/policies', patch);
       }
       const policies = DM.AppState.updatePolicies(patch);
+      if (
+        DM.AppState.lastMemoDecision &&
+        (String(DM.AppState.lastMemoDecision.meta?.matchedRule || '').startsWith('policy_priority_') ||
+          String(DM.AppState.lastMemoDecision.action_taken || '').includes('operational policy priority'))
+      ) {
+        DM.AppState.lastMemoDecision = null;
+      }
       DM.AppState.addLog(`Policies updated: priority=${policies.priority}, carbonCap=${policies.carbonCapKg}kg.`, 'reroute');
       this.broadcastLocalSnapshot();
       if (this.onToast) this.onToast('Policies Updated', `Priority: ${policies.priority} · CO₂ Cap: ${policies.carbonCapKg} kg.`, 'info');

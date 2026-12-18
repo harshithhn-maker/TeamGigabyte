@@ -191,7 +191,18 @@
         .join('');
     },
 
+    lastToastSig: '',
+    lastToastAt: 0,
+
     showToast(title, message, type = 'info') {
+      const sig = `${type}|${title}|${message}`;
+      const now = Date.now();
+      if (sig === this.lastToastSig && now - this.lastToastAt < 1500) {
+        return;
+      }
+      this.lastToastSig = sig;
+      this.lastToastAt = now;
+
       const container = document.getElementById('toastContainer');
       const toast = document.createElement('div');
       toast.className = `toast-enter pointer-events-auto bg-slate-800 border ${TOAST_BORDERS[type] || TOAST_BORDERS.info} rounded-xl p-3 shadow-2xl text-xs`;

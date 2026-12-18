@@ -659,6 +659,20 @@ test('CP4 policies, NETWORK_EDGES shortest-path optimizer, surplus auto-rebalanc
   assert.equal(memoRouteRes.data.meta.matchedRule, 'shipment_route_optimize (DM-103)');
   assert.equal(typeof memoRouteRes.data.meta.sdgComparison.after.sdg13, 'number');
 
+  // 5c. Policy memo followed by manual /api/policies override clears stale policy decision & stamps unique toast ID
+  const memoCarbonRes = await requestJson(baseUrl, 'POST', '/memo', {
+    memo: 'Switch policy priority to carbon'
+  });
+  assert.equal(memoCarbonRes.status, 200);
+  assert.equal(memoCarbonRes.data.meta.matchedRule, 'policy_priority_carbon');
+  assert.ok(memoCarbonRes.data.toast && memoCarbonRes.data.toast.id);
+  const manualCostRes = await requestJson(baseUrl, 'POST', '/api/policies', { priority: 'cost' });
+  assert.equal(manualCostRes.status, 200);
+  assert.equal(manualCostRes.data.policies.priority, 'cost');
+  assert.equal(manualCostRes.data.snapshot.lastMemoDecision, null);
+  assert.ok(manualCostRes.data.toast && manualCostRes.data.toast.id);
+  assert.notEqual(manualCostRes.data.toast.id, memoCarbonRes.data.toast.id);
+
   // 6. Alert deduplication cooldown fires once then suppresses repeats inside alertCooldownMs
   const dbLayer = initDatabase(path.join(tmpDir, 'cooldown.db'), globalThis.DM);
   const localState = globalThis.DM.AppState.reset();

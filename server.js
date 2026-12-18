@@ -44,7 +44,7 @@ function createTelemetryServer(options = {}) {
 
   function seedBootLogs() {
     if (AppState.logs.length === 0) {
-      AppState.addLog('Command Center initialized (SQLite shipments.db + 3s Telemetry).', 'info');
+      AppState.addLog('Command Center ready (3s live telemetry).', 'info');
       AppState.addLog('ALERT: <strong>DM-103</strong> missing telemetry detected between Mangaluru & Hubballi.', 'missing');
       AppState.addLog('<strong>DM-102</strong> delayed en route to Kalaburagi (+45m supplier lag).', 'delay');
     }
@@ -52,9 +52,17 @@ function createTelemetryServer(options = {}) {
   seedBootLogs();
 
   const sseClients = new Set();
+  let toastSeq = 0;
+
+  function stampToast(toast) {
+    if (!toast) return null;
+    if (toast.id) return toast;
+    return { id: `t-${Date.now()}-${++toastSeq}`, ...toast };
+  }
 
   function sendJson(res, statusCode, payload) {
-    const body = JSON.stringify(payload);
+    const stamped = payload && payload.toast ? { ...payload, toast: stampToast(payload.toast) } : payload;
+    const body = JSON.stringify(stamped);
     res.writeHead(statusCode, {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store'
@@ -63,7 +71,8 @@ function createTelemetryServer(options = {}) {
   }
 
   function broadcastSse(eventName, payload) {
-    const data = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+    const stamped = payload && payload.toast ? { ...payload, toast: stampToast(payload.toast) } : payload;
+    const data = `event: ${eventName}\ndata: ${JSON.stringify(stamped)}\n\n`;
     for (const client of sseClients) {
       if (!client.writableEnded) {
         client.write(data);
@@ -461,11 +470,18 @@ function createTelemetryServer(options = {}) {
       try {
         const body = await readJsonBody(req);
         const policies = dbLayer.updatePoliciesTx(AppState, body || {});
+        if (
+          AppState.lastMemoDecision &&
+          (String(AppState.lastMemoDecision.meta?.matchedRule || '').startsWith('policy_priority_') ||
+            String(AppState.lastMemoDecision.action_taken || '').includes('operational policy priority'))
+        ) {
+          AppState.lastMemoDecision = null;
+        }
         AppState.addLog(
           `Policies updated: <b>${policies.priority}</b> priority, cap ₹${policies.maxBudgetPerTransfer} / ${policies.carbonCapKg} kg CO₂.`,
           'reroute'
         );
-        const toast = { title: 'Policies Updated', message: `Priority: ${policies.priority} · CO₂ Cap: ${policies.carbonCapKg} kg.`, type: 'info' };
+        const toast = stampToast({ title: 'Policies Updated', message: `Priority: ${policies.priority} · CO₂ Cap: ${policies.carbonCapKg} kg.`, type: 'info' });
         const snapshot = AppState.getSnapshot();
         broadcastSse('snapshot', { snapshot, toast });
         return sendJson(res, 200, { policies, snapshot, toast });
@@ -505,7 +521,7 @@ function createTelemetryServer(options = {}) {
           `Auto-Rebalance <strong>${created.id}</strong>: ${targetAlert.qtyRecommended} ${targetAlert.product} from ${plan.originName} → ${targetAlert.branchName} (${plan.route.pathLabels.join(' → ')}).`,
           'reroute'
         );
-        const toast = { title: 'Auto-Rebalance Dispatched', message: `${created.id}: ${plan.originName} → ${targetAlert.branchName}`, type: 'reroute' };
+        const toast = stampToast({ title: 'Auto-Rebalance Dispatched', message: `${created.id}: ${plan.originName} → ${targetAlert.branchName}`, type: 'reroute' });
         const snapshot = AppState.getSnapshot();
         broadcastSse('snapshot', { snapshot, toast });
         return sendJson(res, 201, { shipment: created, plan, snapshot, toast });
@@ -524,11 +540,11 @@ function createTelemetryServer(options = {}) {
           `<strong>${shipmentId}</strong> route optimized: ${result.routePlan.pathLabels.join(' → ')} (${result.routePlan.modeLabel}, ${result.routePlan.deltaCo2Kg >= 0 ? '+' : ''}${result.routePlan.deltaCo2Kg} kg CO₂).`,
           'reroute'
         );
-        const toast = {
+        const toast = stampToast({
           title: `Route Applied (${shipmentId})`,
           message: `${result.routePlan.pathLabels.join(' → ')} · ${result.routePlan.deltaCo2Kg} kg CO₂ delta`,
           type: 'reroute'
-        };
+        });
         const snapshot = AppState.getSnapshot();
         broadcastSse('snapshot', { snapshot, toast });
         return sendJson(res, 200, { ...result, snapshot, toast });
@@ -768,7 +784,7 @@ function createTelemetryServer(options = {}) {
         };
         AppState.lastMemoDecision = cleanCard;
         AppState.addLog(`CP4 Agent [${cleanCard.provider}]: ${cleanCard.action_taken}`, 'reroute');
-        const toast = { title: 'CP4 Agent Executed', message: cleanCard.action_taken, type: 'reroute' };
+        const toast = stampToast({ title: 'CP4 Agent Executed', message: cleanCard.action_taken, type: 'reroute' });
         const snapshot = AppState.getSnapshot();
         broadcastSse('snapshot', { snapshot, toast });
         return sendJson(res, 200, { ...cleanCard, snapshot, toast });
@@ -779,10 +795,11 @@ function createTelemetryServer(options = {}) {
 
     if (req.method === 'POST' && urlPath === '/api/reset') {
       dbLayer.resetDatabase(AppState);
+      AppState.lastMemoDecision = null;
       AppState.logs = [];
       seedBootLogs();
       const snapshot = AppState.getSnapshot();
-      const toast = { title: 'Demo Reset', message: 'Restored initial shipments, stock, and SQLite DB.', type: 'info' };
+      const toast = stampToast({ title: 'Baseline Reset', message: 'Restored initial shipments and stock.', type: 'info' });
       broadcastSse('snapshot', { snapshot, toast });
       return sendJson(res, 200, { snapshot, toast });
     }
