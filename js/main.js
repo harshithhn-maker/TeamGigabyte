@@ -91,10 +91,12 @@
     UI.openTrackingDrawer(match.id);
   });
 
-  // Product cascading dropdowns (New Shipment + Restock Entry)
+  // Product cascading dropdowns (New Shipment + Stock Count Entry + Usage Logging)
   UI.populateProductDropdowns('formProductType', 'formProduct');
   UI.populateProductDropdowns('restockProductType', 'restockProduct');
+  UI.populateProductDropdowns('usageProductType', 'usageProduct');
   UI.populateTransportModeDropdown();
+  UI.syncRestockForms('restock', true);
 
   document.getElementById('branchViewSelect').addEventListener('change', (e) => {
     UI.selectBranch(e.target.value || null);
@@ -117,9 +119,22 @@
     UI.populateProductDropdowns('formProductType', 'formProduct');
     UI.renderPreOrderPreview();
   });
-  document.getElementById('restockProductType').addEventListener('change', () => {
-    UI.populateProductDropdowns('restockProductType', 'restockProduct');
+
+  // Synchronized Restock & Usage Planner Controls
+  document.getElementById('restockBranchFilter').addEventListener('change', (e) => {
+    UI.restockBranchFilter = e.target.value || 'All';
+    UI.renderRestock();
   });
+  document.getElementById('restockActionOnlyBtn').addEventListener('click', () => {
+    UI.restockActionOnly = !UI.restockActionOnly;
+    UI.renderRestock();
+  });
+  document.getElementById('restockBranch').addEventListener('change', () => UI.syncRestockForms('restock', true));
+  document.getElementById('restockProductType').addEventListener('change', () => UI.syncRestockForms('restock', true));
+  document.getElementById('restockProduct').addEventListener('change', () => UI.syncRestockForms('restock', true));
+  document.getElementById('usageBranch').addEventListener('change', () => UI.syncRestockForms('usage', true));
+  document.getElementById('usageProductType').addEventListener('change', () => UI.syncRestockForms('usage', true));
+  document.getElementById('usageProduct').addEventListener('change', () => UI.syncRestockForms('usage', true));
 
   // New Shipment Modal Bindings + Live Route Preview Map
   const modal = document.getElementById('newShipmentModal');
@@ -338,7 +353,9 @@
   document.getElementById('usageLogForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
-      const restockId = document.getElementById('usageItemSelect').value;
+      const branchId = document.getElementById('usageBranch').value;
+      const product = document.getElementById('usageProduct').value;
+      const restockId = `${branchId}::${product}`;
       const qtyUsed = parseInt(document.getElementById('usageQtyInput').value, 10);
       if (!Number.isFinite(qtyUsed) || qtyUsed <= 0) {
         UI.showToast('Invalid Usage', 'Usage quantity must be a positive number (> 0).', 'missing');

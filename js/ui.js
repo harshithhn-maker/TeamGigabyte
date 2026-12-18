@@ -348,6 +348,10 @@
             <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">Penalty Breakdown</div>
             <div class="space-y-1.5">${penaltyHtml}</div>
           </div>
+          <div class="border-t border-slate-700 pt-2.5 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
+            <span>Reference: UN DESA Goal 9 (Target 9.1 · Resilient Infrastructure)</span>
+            <a href="https://sdgs.un.org/goals/goal9" target="_blank" rel="noopener" class="text-blue-400 hover:underline font-medium">sdgs.un.org/goals/goal9 ↗</a>
+          </div>
         `;
       } else if (key === 'sdg12') {
         const s = breakdown.sdg12;
@@ -389,6 +393,10 @@
                 </tr>
               </tfoot>
             </table>
+          </div>
+          <div class="border-t border-slate-700 pt-2.5 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
+            <span>Reference: UN Statistics Division — Official SDG Indicator Framework (2026)</span>
+            <a href="https://unstats.un.org/sdgs/indicators/indicators-list/" target="_blank" rel="noopener" class="text-amber-300 hover:underline font-medium">unstats.un.org SDG Indicators ↗</a>
           </div>
         `;
       } else if (key === 'sdg13') {
@@ -443,6 +451,13 @@
             </table>
           </div>
           ${overrideNote}
+          <div class="bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-[11px] text-slate-300 space-y-1">
+            <div><span class="font-semibold text-white">Reference Emission Factor:</span> UK DESNZ 2026 avg laden articulated truck = <span class="font-mono text-green-300">0.07926 kg CO₂e/t·km</span> TTW (paired with Rail <span class="font-mono">0.026</span>, Medium Truck <span class="font-mono">0.11</span>).</div>
+            <div class="flex flex-wrap items-center gap-3 text-[11px]">
+              <a href="https://ghgprotocol.org/sites/default/files/2022-12/Chapter4.pdf" target="_blank" rel="noopener" class="text-green-400 hover:underline">GHG Protocol Scope 3 Cat. 4 ↗</a>
+              <a href="https://smartfreightcentre.org/page/glec" target="_blank" rel="noopener" class="text-green-400 hover:underline">GLEC Framework v3.3 / ISO 14083 ↗</a>
+            </div>
+          </div>
         `;
       }
     },
@@ -568,13 +583,82 @@
       }
     },
 
+    restockBranchFilter: 'All',
+    restockActionOnly: false,
+
+    syncRestockForms(source = 'restock', populateInputs = false) {
+      const rBranch = document.getElementById('restockBranch');
+      const rType = document.getElementById('restockProductType');
+      const rProd = document.getElementById('restockProduct');
+      const uBranch = document.getElementById('usageBranch');
+      const uType = document.getElementById('usageProductType');
+      const uProd = document.getElementById('usageProduct');
+      if (!rBranch || !rType || !rProd || !uBranch || !uType || !uProd) return;
+
+      const srcBranch = source === 'usage' ? uBranch.value : rBranch.value;
+      const srcType = source === 'usage' ? uType.value : rType.value;
+      const srcProd = source === 'usage' ? uProd.value : rProd.value;
+
+      rBranch.value = srcBranch;
+      uBranch.value = srcBranch;
+      this.populateProductDropdowns('restockProductType', 'restockProduct', srcType, srcProd);
+      this.populateProductDropdowns('usageProductType', 'usageProduct', rType.value, rProd.value);
+
+      const branchId = rBranch.value;
+      const product = rProd.value;
+      const match = (DM.AppState.restockItems || []).find(
+        (r) =>
+          r.branchId === branchId &&
+          String(r.product || '').toLowerCase() === String(product || '').toLowerCase()
+      );
+      const stockText = match ? `Live Stock: ${match.stockOnHand} units` : 'Live Stock: 0 (new SKU)';
+      const rBadge = document.getElementById('restockFormStockBadge');
+      const uBadge = document.getElementById('usageFormStockBadge');
+      if (rBadge) rBadge.textContent = stockText;
+      if (uBadge) uBadge.textContent = stockText;
+
+      if (populateInputs) {
+        const stockInput = document.getElementById('restockStockInput');
+        const leadInput = document.getElementById('restockDeliveryDays');
+        const safetyInput = document.getElementById('restockSafetyDays');
+        if (stockInput) stockInput.value = match ? match.stockOnHand : 0;
+        if (leadInput) leadInput.value = match ? match.deliveryDays : 2;
+        if (safetyInput) safetyInput.value = match ? match.safetyDays : 2;
+      }
+    },
+
     renderRestock() {
       const tbody = document.getElementById('restockTableBody');
-      const usageSel = document.getElementById('usageItemSelect');
       if (!tbody) return;
 
       const { restockItems, nodes } = DM.AppState;
-      const items = restockItems || [];
+      const allItems = Array.isArray(restockItems) ? [...restockItems] : [];
+
+      let items = allItems.filter((r) => {
+        if (this.restockBranchFilter !== 'All' && r.branchId !== this.restockBranchFilter) {
+          return false;
+        }
+        if (this.restockActionOnly) {
+          const needsAction = Boolean(r.speedUpShipmentId) || Number(r.suggestedOrderQty || 0) > 0;
+          if (!needsAction) return false;
+        }
+        return true;
+      });
+
+      items.sort((a, b) => {
+        const da = a.daysUntilRunout === null || a.daysUntilRunout === undefined ? Number.POSITIVE_INFINITY : Number(a.daysUntilRunout);
+        const db = b.daysUntilRunout === null || b.daysUntilRunout === undefined ? Number.POSITIVE_INFINITY : Number(b.daysUntilRunout);
+        if (da !== db) return da - db;
+        return Number(b.suggestedOrderQty || 0) - Number(a.suggestedOrderQty || 0);
+      });
+
+      const actionBtnEl = document.getElementById('restockActionOnlyBtn');
+      if (actionBtnEl) {
+        actionBtnEl.setAttribute('aria-pressed', this.restockActionOnly ? 'true' : 'false');
+        actionBtnEl.className = this.restockActionOnly
+          ? 'px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-500/50 text-amber-200 text-xs font-semibold transition'
+          : 'px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition';
+      }
 
       tbody.innerHTML = items.length
         ? items
@@ -587,6 +671,16 @@
                 : needsOrder
                   ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
                   : 'bg-green-500/15 text-green-300 border-green-500/40';
+
+              const daysLeftDisplay = r.daysUntilRunout !== null && r.daysUntilRunout !== undefined
+                ? `${r.daysUntilRunout} d`
+                : '—';
+              const daysLeftClass =
+                r.daysUntilRunout !== null && r.daysUntilRunout <= r.deliveryDays
+                  ? 'text-red-400 font-bold'
+                  : r.daysUntilRunout !== null && r.daysUntilRunout <= r.deliveryDays + r.safetyDays
+                    ? 'text-amber-300 font-semibold'
+                    : 'text-slate-300';
 
               const actionBtn = isUrgent
                 ? `<button data-expedite-id="${r.speedUpShipmentId}" class="expedite-btn px-2 py-1 rounded bg-purple-500/20 hover:bg-purple-500/35 border border-purple-500/40 text-purple-200 text-[10px] font-semibold transition">Speed Up</button>`
@@ -605,6 +699,7 @@
                   <td class="py-2.5 px-3 font-mono tabular-nums text-slate-300">${r.avgDailyUsage}/day</td>
                   <td class="py-2.5 px-3 font-mono tabular-nums text-blue-400 font-semibold">${r.incomingQty}</td>
                   <td class="py-2.5 px-3 font-mono tabular-nums text-slate-400">${r.deliveryDays}d / ${r.safetyDays}d</td>
+                  <td class="py-2.5 px-3 font-mono tabular-nums whitespace-nowrap ${daysLeftClass}">${daysLeftDisplay}</td>
                   <td class="py-2.5 px-3 font-mono tabular-nums ${r.daysUntilRunout !== null && r.daysUntilRunout <= r.deliveryDays ? 'text-red-400 font-semibold' : 'text-slate-300'}">${r.runOutDate}</td>
                   <td class="py-2.5 px-3 whitespace-nowrap">
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold border ${recClass}">${r.recommendation}</span>
@@ -614,7 +709,7 @@
               `;
             })
             .join('')
-        : '<tr><td colspan="9" class="py-6 text-center text-slate-400">No destination items yet.</td></tr>';
+        : '<tr><td colspan="10" class="py-6 text-center text-slate-400">No items match the selected filter.</td></tr>';
 
       tbody.querySelectorAll('.expedite-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -637,18 +732,9 @@
         });
       });
 
-      if (usageSel) {
-        const prev = usageSel.value;
-        usageSel.innerHTML = items
-          .map(
-            (r) =>
-              `<option value="${r.id}">${nodes[r.branchId]?.short || r.branchId} · ${r.product} (Stock: ${r.stockOnHand})</option>`
-          )
-          .join('');
-        if (prev && items.some((r) => r.id === prev)) {
-          usageSel.value = prev;
-        }
-      }
+      const activeId = typeof document !== 'undefined' && document.activeElement ? document.activeElement.id : '';
+      const isTypingRestock = ['restockStockInput', 'restockDeliveryDays', 'restockSafetyDays'].includes(activeId);
+      this.syncRestockForms('restock', !isTypingRestock);
     },
 
     syncUpdateModalLockState() {

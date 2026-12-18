@@ -1225,17 +1225,38 @@ function initDatabase(dbPath, seedConfig) {
     }
     const [branchId, productName] = String(restockId || '').split('::');
     const resolvedSku = seedConfig.resolveSku(productName);
+    const prodDef = seedConfig.PRODUCTS_BY_SKU[resolvedSku] || {
+      skuId: resolvedSku,
+      productType: 'Paper & Office Supplies',
+      name: productName || 'A4 Standard Reams',
+      weightKgPerReam: 2.5
+    };
 
     const result = runTransaction(() => {
+      const branchExists = db.prepare('SELECT 1 FROM branches WHERE branch_id = ?').get(branchId);
+      if (!branchExists) return null;
+
+      db.prepare('INSERT OR IGNORE INTO products (sku_id, product_type, name, weight_kg_per_ream) VALUES (?, ?, ?, ?)').run(
+        prodDef.skuId,
+        prodDef.productType,
+        prodDef.name,
+        prodDef.weightKgPerReam || 2.5
+      );
+      db.prepare(`
+        INSERT OR IGNORE INTO branch_inventory
+          (branch_id, sku_id, stock_on_hand, avg_daily_usage, lead_days, safety_days, updated_at)
+        VALUES (?, ?, 0, 0, 2, 2, ?)
+      `).run(branchId, prodDef.skuId, Date.now());
+
       const inv = db
         .prepare('SELECT * FROM branch_inventory WHERE branch_id = ? AND sku_id = ?')
-        .get(branchId, resolvedSku);
+        .get(branchId, prodDef.skuId);
       if (!inv) return null;
 
       const dateStr = loggedDate || new Date().toISOString().slice(0, 10);
       db.prepare('INSERT INTO usage_logs (branch_id, sku_id, qty_used, logged_date, logged_at) VALUES (?, ?, ?, ?, ?)').run(
         branchId,
-        resolvedSku,
+        prodDef.skuId,
         used,
         dateStr,
         Date.now()
@@ -1243,7 +1264,7 @@ function initDatabase(dbPath, seedConfig) {
 
       const stats = db
         .prepare('SELECT SUM(qty_used) AS total, COUNT(DISTINCT logged_date) AS days FROM usage_logs WHERE branch_id = ? AND sku_id = ?')
-        .get(branchId, resolvedSku);
+        .get(branchId, prodDef.skuId);
       const avgDaily = stats && stats.days > 0 ? Number((stats.total / stats.days).toFixed(1)) : used;
 
       // Preserve stock_on_hand when logging usage
@@ -1251,9 +1272,9 @@ function initDatabase(dbPath, seedConfig) {
         avgDaily,
         Date.now(),
         branchId,
-        resolvedSku
+        prodDef.skuId
       );
-      appendAudit(branchId, null, 'usage_log', `Logged ${used} units usage for ${productName} (avg ${avgDaily}/day).`, 0);
+      appendAudit(branchId, null, 'usage_log', `Logged ${used} units usage for ${prodDef.name} (avg ${avgDaily}/day).`, 0);
       return { stockOnHand: Number(inv.stock_on_hand), avgDaily };
     });
 

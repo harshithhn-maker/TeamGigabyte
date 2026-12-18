@@ -626,18 +626,35 @@
     },
 
     logRestockUsage(restockId, qtyUsed) {
-      const idx = this.restockItems.findIndex((r) => r.id === restockId);
-      if (idx < 0) return null;
-      const item = this.restockItems[idx];
       const used = Number(qtyUsed);
       if (!Number.isFinite(used) || used <= 0) {
         throw new Error('Usage quantity must be a positive number.');
       }
+      let idx = this.restockItems.findIndex((r) => r.id === restockId);
+      if (idx < 0) {
+        const [branchId, productName] = String(restockId || '').split('::');
+        if (!branchId || !this.nodes[branchId] || !productName) return null;
+        const resolvedSku = DM.resolveSku ? DM.resolveSku(productName) : 'SKU-101';
+        const prodDef = (DM.PRODUCTS_BY_SKU || {})[resolvedSku] || { productType: 'Paper & Office Supplies', name: productName };
+        this.restockItems.push({
+          id: `${branchId}::${prodDef.name}`,
+          branchId,
+          skuId: resolvedSku,
+          productType: prodDef.productType,
+          product: prodDef.name,
+          stockOnHand: 0,
+          deliveryDays: 2,
+          safetyDays: 2,
+          avgDailyUsage: 0
+        });
+        idx = this.restockItems.length - 1;
+      }
+      const item = this.restockItems[idx];
       item.avgDailyUsage = item.avgDailyUsage > 0 ? Number(((item.avgDailyUsage + used) / 2).toFixed(1)) : used;
       this.usageLogs.unshift({
         logId: Date.now(),
         branchId: item.branchId,
-        skuId: item.skuId || (DM.resolveSku ? DM.resolveSku(item.product, item.productType) : 'SKU-A4'),
+        skuId: item.skuId || (DM.resolveSku ? DM.resolveSku(item.product, item.productType) : 'SKU-101'),
         product: item.product,
         qtyUsed: used,
         loggedDate: new Date().toISOString().slice(0, 10),
@@ -648,7 +665,7 @@
         branchId: item.branchId
       });
       this.recomputeRestock();
-      return this.restockItems[idx];
+      return this.restockItems.find((r) => r.id === item.id);
     },
 
     stepSimulation(now = Date.now()) {

@@ -370,12 +370,25 @@
 
     <!-- Row 4: Restock Planner (Auto-Discovered from Shipment Destinations) -->
     <section class="bg-slate-800 border border-slate-700 rounded-xl p-4 space-y-4">
-      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div>
           <h2 class="text-sm font-semibold text-white">Restock &amp; Usage Planner</h2>
-          <p class="text-[11px] text-slate-400">Items are automatically picked up from shipment destinations. Track stock on hand, daily usage, run-out date, and order/expedite recommendations.</p>
+          <p class="text-[11px] text-slate-400">Sorted by earliest run-out date. Track stock on hand, daily burn rate, and action alerts.</p>
         </div>
-        <span class="text-[10px] font-mono px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300 self-start">SQLite · shipments.db</span>
+        <div class="flex flex-wrap items-center gap-2">
+          <select id="restockBranchFilter" class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-blue-500">
+            <option value="All">All Branches</option>
+            <option value="mysuru">Mysuru</option>
+            <option value="mangaluru">Mangaluru</option>
+            <option value="hubballi">Hubballi</option>
+            <option value="kalaburagi">Kalaburagi</option>
+            <option value="central">Central WH (Bengaluru)</option>
+          </select>
+          <button id="restockActionOnlyBtn" type="button" aria-pressed="false" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition">
+            Action Needed Only
+          </button>
+          <span class="text-[10px] font-mono px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300">SQLite · shipments.db</span>
+        </div>
       </div>
 
       <!-- Restock Table -->
@@ -389,6 +402,7 @@
               <th class="py-2.5 px-3">Avg Daily Usage</th>
               <th class="py-2.5 px-3">Incoming Qty</th>
               <th class="py-2.5 px-3">Lead / Safety</th>
+              <th class="py-2.5 px-3">Days Left</th>
               <th class="py-2.5 px-3">Run-Out Date</th>
               <th class="py-2.5 px-3">Recommendation</th>
               <th class="py-2.5 px-3 text-right">Action</th>
@@ -398,11 +412,14 @@
         </table>
       </div>
 
-      <!-- Stock Entry & Usage Logging Forms -->
+      <!-- Stock Entry & Usage Logging Forms (Synchronized Live Selection) -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <form id="restockEntryForm" class="bg-slate-900 border border-slate-700 rounded-lg p-3 space-y-2.5 text-xs">
-          <div class="font-semibold text-white">Stock Count Entry</div>
-          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-semibold text-white">Stock Count Entry</span>
+            <span id="restockFormStockBadge" class="px-2 py-0.5 rounded bg-blue-500/15 border border-blue-500/30 font-mono tabular-nums text-[10px] text-blue-300 font-semibold">Live Stock: —</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <select id="restockBranch" class="bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-white">
               <option value="mysuru">Mysuru</option>
               <option value="mangaluru">Mangaluru</option>
@@ -415,15 +432,15 @@
           </div>
           <div class="grid grid-cols-3 gap-2">
             <div>
-              <label class="block text-[10px] text-slate-400 mb-0.5">Stock Count</label>
-              <input id="restockStockInput" type="number" min="0" value="30" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 font-mono tabular-nums text-white" required />
+              <label for="restockStockInput" class="block text-[10px] text-slate-300 font-medium mb-0.5">Stock Count</label>
+              <input id="restockStockInput" type="number" min="0" value="90" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 font-mono tabular-nums text-white" required />
             </div>
             <div>
-              <label class="block text-[10px] text-slate-400 mb-0.5">Delivery Days</label>
+              <label for="restockDeliveryDays" class="block text-[10px] text-slate-300 font-medium mb-0.5">Delivery Days</label>
               <input id="restockDeliveryDays" type="number" min="1" max="30" value="2" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 font-mono tabular-nums text-white" required />
             </div>
             <div>
-              <label class="block text-[10px] text-slate-400 mb-0.5">Safety Days</label>
+              <label for="restockSafetyDays" class="block text-[10px] text-slate-300 font-medium mb-0.5">Safety Days</label>
               <input id="restockSafetyDays" type="number" min="0" max="30" value="2" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 font-mono tabular-nums text-white" required />
             </div>
           </div>
@@ -431,12 +448,30 @@
         </form>
 
         <form id="usageLogForm" class="bg-slate-900 border border-slate-700 rounded-lg p-3 space-y-2.5 text-xs">
-          <div class="font-semibold text-white">Daily Usage Logging</div>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <select id="usageItemSelect" class="sm:col-span-2 bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-white"></select>
-            <input id="usageQtyInput" type="number" min="1" value="10" placeholder="Qty used" class="bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 font-mono tabular-nums text-white" required />
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-semibold text-white">Daily Usage Logging</span>
+            <span id="usageFormStockBadge" class="px-2 py-0.5 rounded bg-blue-500/15 border border-blue-500/30 font-mono tabular-nums text-[10px] text-blue-300 font-semibold">Live Stock: —</span>
           </div>
-          <p class="text-[11px] text-slate-400">Logs daily usage to update average daily usage and run-out date (does not deduct from stock on hand).</p>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <select id="usageBranch" class="bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-white">
+              <option value="mysuru">Mysuru</option>
+              <option value="mangaluru">Mangaluru</option>
+              <option value="hubballi">Hubballi</option>
+              <option value="kalaburagi">Kalaburagi</option>
+              <option value="central">Central WH (Bengaluru)</option>
+            </select>
+            <select id="usageProductType" class="bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-white"></select>
+            <select id="usageProduct" class="bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-white"></select>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
+            <div>
+              <label for="usageQtyInput" class="block text-[10px] text-slate-300 font-medium mb-0.5">Reams Used Today</label>
+              <input id="usageQtyInput" type="number" min="1" value="10" placeholder="Reams used" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 font-mono tabular-nums text-white" required />
+            </div>
+            <div class="sm:col-span-2 bg-purple-500/15 border border-purple-500/40 rounded px-2.5 py-1.5 text-[11px] font-medium text-purple-100">
+              Burn-rate audit only — <b>does NOT deduct</b> from Stock on Hand (updates Avg Daily Usage &amp; Run-Out Date).
+            </div>
+          </div>
           <button type="submit" class="px-3 py-1.5 rounded bg-purple-600 hover:bg-purple-500 text-white font-semibold transition">Log Usage</button>
         </form>
       </div>
