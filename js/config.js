@@ -719,7 +719,7 @@
     return `SUP-${slug || 'CUSTOM'}`;
   };
 
-  DM.parseShipmentDelayHours = function parseShipmentDelayHours(shipment) {
+  DM.parseShipmentDelayHours = function parseShipmentDelayHours(shipment, todayStr = new Date().toISOString().slice(0, 10)) {
     if (!shipment) return 0;
     const etaStr = String(shipment.eta || '');
     const minsMatch = etaStr.match(/\+(\d+)\s*m/i);
@@ -729,6 +729,20 @@
     const hrsMatch = etaStr.match(/\+(\d+(?:\.\d+)?)\s*h/i);
     if (hrsMatch) {
       return Number(Number(hrsMatch[1]).toFixed(2));
+    }
+    // Also handle simTick "45m (delayed)" or expectedDelivery overdue date
+    if (shipment.status === 'Missing Anomaly') {
+      if (shipment.expectedDelivery && shipment.expectedDelivery < todayStr) {
+        const diffMs = Date.parse(todayStr) - Date.parse(shipment.expectedDelivery);
+        const daysLate = Number.isFinite(diffMs) ? Math.max(1, Math.round(diffMs / 86400000)) : 1;
+        return Number(Math.min(48, daysLate * 24).toFixed(2));
+      }
+      return 2.0; // Default telemetry blackout stall delay (hrs)
+    }
+    if (shipment.expectedDelivery && shipment.expectedDelivery < todayStr && shipment.status !== 'Delivered') {
+      const diffMs = Date.parse(todayStr) - Date.parse(shipment.expectedDelivery);
+      const daysLate = Number.isFinite(diffMs) ? Math.max(1, Math.round(diffMs / 86400000)) : 1;
+      return Number(Math.min(48, daysLate * 24).toFixed(2));
     }
     if (shipment.status === 'Delayed') {
       return 0.75;
@@ -776,9 +790,10 @@
         );
         if (s.status === 'Missing Anomaly') {
           missingAnomalyCount += 1;
+          totalDelayHrs += DM.parseShipmentDelayHours(s, todayStr) || 2.0;
         } else if (s.status === 'Delayed' || isOverdue) {
           delayedCount += 1;
-          totalDelayHrs += DM.parseShipmentDelayHours(s) || 1.0;
+          totalDelayHrs += DM.parseShipmentDelayHours(s, todayStr) || 0.75;
         } else if (s.status === 'Delivered') {
           deliveredOnTime += 1;
         } else {
@@ -793,8 +808,8 @@
           ? Number(((deliveredOnTime / completedShipments) * 100).toFixed(1))
           : null;
       const avgDelayHrs =
-        delayedCount > 0
-          ? Number((totalDelayHrs / Math.max(1, completedShipments)).toFixed(2))
+        completedShipments > 0 && totalDelayHrs > 0
+          ? Number((totalDelayHrs / completedShipments).toFixed(2))
           : 0;
 
       let reliabilityScore = 60; // Neutral Watchlist baseline when carrier has zero shipments

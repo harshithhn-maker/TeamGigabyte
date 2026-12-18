@@ -526,8 +526,10 @@ test('CP3 Supplier Scorecard tracks reliability tiers, upgrades pre-CP3 DBs, and
   assert.ok(dunder.reliabilityScore < 85 && dunder.trustTier === 'Watchlist');
   assert.ok(kaveri.reliabilityScore < 85 && kaveri.trustTier === 'Watchlist');
   assert.equal(deccan.onTimeRatePct, 0);
+  assert.equal(deccan.avgDelayHrs, 0.75);
   assert.equal(deccan.trustTier, 'Critical Risk');
   assert.equal(malnad.onTimeRatePct, 50);
+  assert.equal(malnad.avgDelayHrs, 1);
   assert.equal(malnad.trustTier, 'Critical Risk');
   assert.ok(supRes.data.backupRecommendation);
   assert.notEqual(supRes.data.backupRecommendation.recommendedBackup.trustTier, 'Critical Risk');
@@ -548,6 +550,7 @@ test('CP3 Supplier Scorecard tracks reliability tiers, upgrades pre-CP3 DBs, and
   assert.equal(missRes.status, 200);
   const dunderAfterMiss = missRes.data.snapshot.suppliers.find((s) => s.name === 'Dunder Fleet Express');
   assert.equal(dunderAfterMiss.missingAnomalyCount, 1);
+  assert.equal(dunderAfterMiss.avgDelayHrs, 2);
   assert.equal(dunderAfterMiss.trustTier, 'Critical Risk');
   const supAfterMiss = await requestJson(baseUrl, 'GET', '/api/suppliers');
   assert.equal(supAfterMiss.data.backupRecommendation.recommendedBackup.name, 'Malnad Freight Co.');
