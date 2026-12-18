@@ -1420,6 +1420,7 @@
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;');
         if (dec) {
+          memoCard.classList.remove('hidden');
           const isIgnored = dec.status === 'ignored' || dec.provider === 'Ignored';
           const providerLabel = isIgnored ? 'Ignored' : (dec.provider || 'Fallback (Rule-based)');
           const badgeStyleMap = {
@@ -1455,6 +1456,9 @@
               <div class="font-mono text-[10px] text-amber-300 bg-slate-900 rounded p-1.5 border border-slate-700">sdg_delta: ${esc(JSON.stringify(dec.sdg_delta || {}))}</div>
             `;
           }
+        } else {
+          memoCard.classList.add('hidden');
+          memoCard.innerHTML = '';
         }
       }
     }

@@ -442,7 +442,7 @@
         deliveryDays: parseInt(document.getElementById('restockDeliveryDays').value, 10) || 2,
         safetyDays: parseInt(document.getElementById('restockSafetyDays').value, 10) || 2
       });
-      UI.flashInlineFeedback('restockSaveFeedback', '✓ Stock count saved to shipments.db');
+      UI.flashInlineFeedback('restockSaveFeedback', '✓ Stock count saved');
     } catch (err) {
       UI.showToast('Restock Error', err.message, 'missing');
     }
@@ -498,7 +498,7 @@
 
   // Initial Boot
   if (AppState.logs.length === 0) {
-    AppState.addLog('Command Center initialized (SQLite shipments.db + 3s Auto-Refresh).', 'info');
+    AppState.addLog('Command Center ready (3s refresh).', 'info');
     AppState.addLog('ALERT: <strong>DM-103</strong> missing telemetry detected between Mangaluru & Hubballi.', 'missing');
     AppState.addLog('<strong>DM-102</strong> delayed en route to Kalaburagi (+45m supplier lag).', 'delay');
   }
