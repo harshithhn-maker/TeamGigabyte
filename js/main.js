@@ -349,10 +349,19 @@
 
   document.getElementById('carbonSwitchGreenerBtn').addEventListener('click', () => {
     const preview = UI.renderPreOrderPreview();
-    if (preview && preview.nextGreenerMode) {
-      document.getElementById('formMode').value = preview.nextGreenerMode.modeId;
+    if (!preview) return;
+    const c = preview.carbonAlert;
+    if (c && c.kind === 'pool' && c.poolShipmentId) {
+      document.getElementById('poolOfferBtn')?.click();
+      return;
+    }
+    const targetModeId = (c && c.greenerModeId) || (preview.nextGreenerMode && preview.nextGreenerMode.modeId);
+    if (targetModeId) {
+      const modeSelect = document.getElementById('formMode');
+      modeSelect.value = targetModeId;
+      const modeLabel = (c && (c.targetLabel || c.greenerLabel)) || (preview.nextGreenerMode && preview.nextGreenerMode.label) || targetModeId;
       UI.renderPreOrderPreview();
-      UI.showToast('Switched Mode', `Selected greener transport: ${preview.nextGreenerMode.label}.`, 'delivered');
+      UI.showToast('Switched Mode', `Selected greener transport: ${modeLabel}.`, 'delivered');
     }
   });
 

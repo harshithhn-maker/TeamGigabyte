@@ -160,10 +160,12 @@
       }
 
       if (alertBox && alertMsg) {
-        if (preview.carbonAlert) {
+        const c = preview.carbonAlert;
+        const savedKg = c ? Number(c.savedKg || 0) : 0;
+        const altLabel = c ? (c.targetLabel || c.greenerLabel || c.mode_label || c.name || 'Greener Option') : '';
+        if (c && savedKg > 0) {
           alertBox.classList.remove('hidden');
-          const c = preview.carbonAlert;
-          alertMsg.innerHTML = `Dispatching now via <b>${preview.mode.label}</b> emits <b class="text-amber-300">+${c.penaltyKg} kg CO₂</b> compared to <b>${c.greenerLabel}</b> (which saves <b class="text-green-400">${c.savedKg} kg CO₂</b>).`;
+          alertMsg.innerHTML = `Dispatching now via <b>${preview.mode.label}</b> emits <b class="text-amber-300">+${c.penaltyKg} kg CO₂</b> compared to <b>${altLabel}</b> (which saves <b class="text-green-400">${savedKg} kg CO₂</b>).`;
         } else {
           alertBox.classList.add('hidden');
         }

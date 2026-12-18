@@ -324,6 +324,33 @@ test('multi-modal capacity enforcement, corridor pooling, SDG pre-order preview,
   assert.ok(preview.co2Kg > 0);
   assert.ok(preview.carbonAlert && preview.carbonAlert.penaltyKg > 0);
   assert.ok(preview.bestPool && preview.bestPool.freeReams >= 150);
+
+  // 5. Exact CO2 delta math & real label (no undefined) for 25 reams central -> mysuru via Air Cargo
+  const mysuruAirPreview = globalThis.DM.computePreOrderPreview({
+    originId: 'central',
+    destId: 'mysuru',
+    productName: 'A4 Standard Reams',
+    qty: 25,
+    modeId: 'air',
+    inventoryItems: poolRes.data.snapshot.restockItems,
+    shipments: poolRes.data.snapshot.shipments
+  });
+  assert.equal(mysuruAirPreview.distanceKm, 128);
+  assert.equal(mysuruAirPreview.co2Kg, 6.4);
+  assert.ok(mysuruAirPreview.carbonAlert, 'Air Cargo over 128km must trigger Wait & Save Carbon alert');
+  assert.ok(
+    mysuruAirPreview.carbonAlert.targetLabel && !String(mysuruAirPreview.carbonAlert.targetLabel).includes('undefined'),
+    'carbonAlert.targetLabel must be a real label without undefined'
+  );
+  assert.equal(
+    mysuruAirPreview.carbonAlert.greenerLabel,
+    mysuruAirPreview.carbonAlert.targetLabel
+  );
+  assert.equal(
+    mysuruAirPreview.carbonAlert.savedKg,
+    Number((mysuruAirPreview.co2Kg - mysuruAirPreview.carbonAlert.altCo2Kg).toFixed(2))
+  );
+  assert.ok(mysuruAirPreview.carbonAlert.savedKg > 5);
 });
 
 test('SQLite SSE server supports shipments, restock usage, delivered lock, and SSE cap', async (t) => {

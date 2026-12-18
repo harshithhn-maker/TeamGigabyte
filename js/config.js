@@ -328,37 +328,54 @@
 
     let carbonAlert = null;
     if (reqQty > 0 && distanceKm > 0) {
+      let poolOpt = null;
       if (bestPool) {
-        // Pooling splits trip emissions across existing run (~45% incremental emission saved)
-        const pooledCo2 = Number((co2Kg * 0.55).toFixed(2));
-        const savedKg = Number((co2Kg - pooledCo2).toFixed(2));
-        if (savedKg >= 0.5) {
-          carbonAlert = {
+        // Pooling rides on bestPool.mode and splits trip emissions (~55% marginal share)
+        const poolBaseCo2 = DM.computeCo2Kg(reqQty, distanceKm, bestPool.mode.modeId, prod.weightKgPerReam);
+        const pooledCo2 = Number((poolBaseCo2 * 0.55).toFixed(2));
+        const poolSaved = Number((co2Kg - pooledCo2).toFixed(2));
+        if (poolSaved > 0) {
+          const poolLabel = `Pool with ${bestPool.shipment.id} (${bestPool.mode.label} · ${bestPool.freeReams} reams free)`;
+          poolOpt = {
             kind: 'pool',
-            penaltyKg: savedKg,
-            savedKg,
-            targetLabel: `Pool with ${bestPool.shipment.id} (${bestPool.freeReams} reams free)`,
+            altCo2Kg: pooledCo2,
+            penaltyKg: poolSaved,
+            savedKg: poolSaved,
+            targetLabel: poolLabel,
+            greenerLabel: poolLabel,
             poolShipmentId: bestPool.shipment.id,
             greenerModeId: bestPool.mode.modeId
           };
         }
       }
-      if (!carbonAlert && nextGreenerMode) {
-        const greenerCo2 = DM.computeCo2Kg(reqQty, distanceKm, nextGreenerMode.modeId, prod.weightKgPerReam);
-        const penaltyKg = Number((co2Kg - greenerCo2).toFixed(2));
-        if (penaltyKg >= 0.5) {
-          const maxSavedCo2 = greenerRailOrBest
-            ? Number((co2Kg - DM.computeCo2Kg(reqQty, distanceKm, greenerRailOrBest.modeId, prod.weightKgPerReam)).toFixed(2))
-            : penaltyKg;
-          carbonAlert = {
+
+      let modeOpt = null;
+      const bestMode = greenerRailOrBest || nextGreenerMode;
+      if (bestMode) {
+        const greenerCo2 = DM.computeCo2Kg(reqQty, distanceKm, bestMode.modeId, prod.weightKgPerReam);
+        const modeSaved = Number((co2Kg - greenerCo2).toFixed(2));
+        if (modeSaved > 0) {
+          const nextModeSaved = nextGreenerMode
+            ? Number((co2Kg - DM.computeCo2Kg(reqQty, distanceKm, nextGreenerMode.modeId, prod.weightKgPerReam)).toFixed(2))
+            : modeSaved;
+          modeOpt = {
             kind: 'mode',
-            penaltyKg,
-            savedKg: penaltyKg,
-            bestSavedKg: maxSavedCo2,
-            targetLabel: nextGreenerMode.label,
-            greenerModeId: nextGreenerMode.modeId
+            altCo2Kg: greenerCo2,
+            penaltyKg: modeSaved,
+            savedKg: modeSaved,
+            nextModeSavedKg: nextModeSaved,
+            bestSavedKg: modeSaved,
+            targetLabel: bestMode.label,
+            greenerLabel: bestMode.label,
+            greenerModeId: bestMode.modeId
           };
         }
+      }
+
+      if (poolOpt && modeOpt) {
+        carbonAlert = (modeOpt.savedKg > poolOpt.savedKg) ? modeOpt : poolOpt;
+      } else {
+        carbonAlert = poolOpt || modeOpt;
       }
     }
 
