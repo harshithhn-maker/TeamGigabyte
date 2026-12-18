@@ -103,6 +103,16 @@
     UI.selectBranch(null);
   });
 
+  // SDG Breakdown Modal Bindings
+  document.getElementById('sdg9Card').addEventListener('click', () => UI.openSdgModal('sdg9'));
+  document.getElementById('sdg12Card').addEventListener('click', () => UI.openSdgModal('sdg12'));
+  document.getElementById('sdg13Card').addEventListener('click', () => UI.openSdgModal('sdg13'));
+  document.getElementById('closeSdgModalBtn').addEventListener('click', () => UI.closeSdgModal());
+  document.getElementById('closeSdgModalFooterBtn').addEventListener('click', () => UI.closeSdgModal());
+  document.getElementById('sdgBreakdownModal').addEventListener('click', (e) => {
+    if (e.target.id === 'sdgBreakdownModal') UI.closeSdgModal();
+  });
+
   document.getElementById('formProductType').addEventListener('change', () => {
     UI.populateProductDropdowns('formProductType', 'formProduct');
     UI.renderPreOrderPreview();
@@ -344,6 +354,7 @@
     if (e.key === 'Escape') {
       closeModal();
       closeUpdateModal();
+      UI.closeSdgModal();
       UI.closeTrackingDrawer();
       NetworkMap.closeInspector();
       if (NetworkMap.isMaximized) {

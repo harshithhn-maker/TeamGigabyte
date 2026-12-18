@@ -226,3 +226,19 @@ body {
   max-height: calc(100% - 24px);
   overflow-y: auto;
 }
+
+/* Interactive UN SDG Impact Cards */
+.sdg-card-btn {
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.sdg-card-btn:hover {
+  transform: translateY(-2px);
+  background-color: #162032;
+}
+
+.sdg-card-btn:focus-visible {
+  outline: 2px solid var(--cc-blue);
+  outline-offset: 2px;
+}

@@ -442,3 +442,32 @@ test('SQLite SSE server supports shipments, restock usage, delivered lock, and S
   assert.ok(healthRes.data.clients <= 2);
   streams.forEach(({ req }) => req.destroy());
 });
+
+test('computeSdgBreakdown reconciles SDG 9, SDG 12, and SDG 13 totals with itemized rows', () => {
+  const DM = globalThis.DM;
+  const snap = DM.AppState.reset();
+  const b1 = DM.computeSdgBreakdown(snap);
+
+  assert.equal(
+    b1.sdg9.scorePct,
+    Math.round((b1.sdg9.fulfilledDemand / b1.sdg9.totalDemand) * 100)
+  );
+  assert.ok(b1.sdg9.penaltyItems.length >= 2);
+
+  assert.equal(b1.sdg12.baselineReams + b1.sdg12.deliveredSum - b1.sdg12.overstockPenalties, b1.sdg12.total);
+  const sum12Rows = b1.sdg12.rows.reduce((sum, r) => sum + r.delta, 0);
+  assert.equal(sum12Rows, b1.sdg12.total);
+
+  const sum13Saved = Number(b1.sdg13.rows.reduce((sum, r) => sum + r.savedKg, 0).toFixed(2));
+  assert.equal(sum13Saved, b1.sdg13.totalKg);
+  assert.equal(Number((b1.sdg13.totalBaselineKg - b1.sdg13.totalActualKg).toFixed(2)), b1.sdg13.totalKg);
+
+  // When all penalties are resolved, SDG 9 reports 100% and empty penaltyItems
+  DM.AppState.shipments.forEach((s) => {
+    if (s.status === 'Delayed' || s.status === 'Missing Anomaly') s.status = 'In Transit';
+    s.expectedDelivery = '2099-01-01';
+  });
+  const bClean = DM.computeSdgBreakdown(DM.AppState);
+  assert.equal(bClean.sdg9.scorePct, 100);
+  assert.equal(bClean.sdg9.penaltyItems.length, 0);
+});

@@ -469,21 +469,24 @@
         </div>
 
         <div class="grid grid-cols-3 gap-2.5 mt-4">
-          <div class="bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-center">
+          <button id="sdg9Card" type="button" title="Inspect SDG 9 Resilience calculation" class="sdg-card-btn relative bg-slate-900 border border-slate-700 hover:border-blue-500/60 rounded-lg p-2.5 pt-5 text-center w-full">
+            <span class="absolute top-1.5 right-1.5 text-[9px] text-slate-400">ⓘ View math</span>
             <div class="text-[10px] font-bold text-blue-400 uppercase tracking-wide">SDG 9</div>
             <div id="sdg9Val" class="text-lg font-bold font-mono tabular-nums text-white mt-0.5">94%</div>
             <div class="text-[10px] text-slate-400 leading-tight mt-0.5">Resilience</div>
-          </div>
-          <div class="bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-center">
+          </button>
+          <button id="sdg12Card" type="button" title="Inspect SDG 12 Reams Saved ledger" class="sdg-card-btn relative bg-slate-900 border border-slate-700 hover:border-amber-500/60 rounded-lg p-2.5 pt-5 text-center w-full">
+            <span class="absolute top-1.5 right-1.5 text-[9px] text-slate-400">ⓘ View math</span>
             <div class="text-[10px] font-bold text-amber-400 uppercase tracking-wide">SDG 12</div>
             <div id="sdg12Val" class="text-lg font-bold font-mono tabular-nums text-white mt-0.5">1,450</div>
             <div class="text-[10px] text-slate-400 leading-tight mt-0.5">Reams Saved</div>
-          </div>
-          <div class="bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-center">
+          </button>
+          <button id="sdg13Card" type="button" title="Inspect SDG 13 CO₂ Saved ledger" class="sdg-card-btn relative bg-slate-900 border border-slate-700 hover:border-green-500/60 rounded-lg p-2.5 pt-5 text-center w-full">
+            <span class="absolute top-1.5 right-1.5 text-[9px] text-slate-400">ⓘ View math</span>
             <div class="text-[10px] font-bold text-green-400 uppercase tracking-wide">SDG 13</div>
             <div id="sdg13Val" class="text-lg font-bold font-mono tabular-nums text-green-400 mt-0.5">312 kg</div>
             <div class="text-[10px] text-slate-400 leading-tight mt-0.5">CO₂ Saved</div>
-          </div>
+          </button>
         </div>
       </div>
     </section>
@@ -735,6 +738,42 @@
       </div>
     </div>
   </aside>
+
+  <!-- SDG Calculation Breakdown Modal -->
+  <div id="sdgBreakdownModal" class="hidden fixed inset-0 z-[1250] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+    <div class="bg-slate-800 border border-slate-700 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+      <div class="px-5 py-4 border-b border-slate-700 flex items-center justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2">
+            <span id="sdgModalBadge" class="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded border bg-blue-500/20 text-blue-300 border-blue-500/40">SDG</span>
+            <h3 id="sdgModalTitle" class="text-base font-bold text-white">Calculation Breakdown</h3>
+          </div>
+          <p id="sdgModalSubtitle" class="text-[11px] text-slate-400 mt-0.5">Live itemized derivation from telemetry state</p>
+        </div>
+        <button id="closeSdgModalBtn" type="button" class="text-slate-400 hover:text-white text-xl leading-none px-1">&times;</button>
+      </div>
+
+      <div class="p-5 space-y-4 overflow-y-auto text-xs">
+        <div class="bg-slate-900 border border-slate-700 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Formula</div>
+            <div id="sdgModalFormula" class="font-mono text-slate-200 mt-0.5">—</div>
+          </div>
+          <div class="text-right">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Headline Total</div>
+            <div id="sdgModalTotal" class="text-xl font-bold font-mono tabular-nums text-white mt-0.5">—</div>
+          </div>
+        </div>
+
+        <div id="sdgModalBody" class="space-y-3"></div>
+      </div>
+
+      <div class="px-5 py-3 border-t border-slate-700 bg-slate-900/60 flex items-center justify-between text-[11px] text-slate-400">
+        <span>Synced live with SSE telemetry updates</span>
+        <button id="closeSdgModalFooterBtn" type="button" class="px-3.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white font-semibold transition">Close</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Toast Container -->
   <div id="toastContainer" class="fixed bottom-4 right-4 z-[1300] flex flex-col gap-2 max-w-xs w-full pointer-events-none"></div>

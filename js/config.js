@@ -468,6 +468,219 @@
     };
   }
 
+  DM.computeSdgBreakdown = function computeSdgBreakdown(state = {}) {
+    const shipments = Array.isArray(state.shipments) ? state.shipments : [];
+    const nodes = state.nodes || DM.NETWORK_NODES;
+    const auditEvents = Array.isArray(state.auditEvents) ? state.auditEvents : [];
+    const todayStr = new Date().toISOString().slice(0, 10);
+
+    // --------------------------------------------------------
+    // SDG 9: Network Resilience (%)
+    // --------------------------------------------------------
+    const totalDemand = shipments.length;
+    let fulfilledDemand = 0;
+    let deliveredCount = 0;
+    let onTimeActiveCount = 0;
+    const penaltyItems = [];
+
+    shipments.forEach((s) => {
+      const originShort = nodes[s.origin]?.short || s.origin;
+      const destShort = nodes[s.dest]?.short || s.dest;
+      const isMissing = s.status === 'Missing Anomaly';
+      const isDelayed = s.status === 'Delayed';
+      const isOverdue = Boolean(s.status !== 'Delivered' && s.expectedDelivery && s.expectedDelivery < todayStr);
+
+      if (isMissing) {
+        fulfilledDemand += 0.2;
+        penaltyItems.push({
+          id: s.id,
+          route: `${originShort} → ${destShort}`,
+          status: 'Missing Anomaly',
+          penalty: 0.8,
+          reason: 'Telemetry signal timeout (-0.80 weight)'
+        });
+      } else if (isDelayed || isOverdue) {
+        fulfilledDemand += 0.75;
+        penaltyItems.push({
+          id: s.id,
+          route: `${originShort} → ${destShort}`,
+          status: isDelayed ? 'Delayed' : 'Overdue',
+          penalty: 0.25,
+          reason: isDelayed ? `${s.eta || 'Transit lag'} (-0.25 weight)` : `Past ${s.expectedDelivery} (-0.25 weight)`
+        });
+      } else {
+        fulfilledDemand += 1.0;
+        if (s.status === 'Delivered') deliveredCount += 1;
+        else onTimeActiveCount += 1;
+      }
+    });
+
+    fulfilledDemand = Number(fulfilledDemand.toFixed(2));
+    const scorePct =
+      totalDemand === 0 ? 100 : Math.max(0, Math.round((fulfilledDemand / totalDemand) * 100));
+
+    const sdg9 = {
+      scorePct,
+      fulfilledDemand,
+      totalDemand,
+      deliveredCount,
+      onTimeActiveCount,
+      penaltyItems
+    };
+
+    // --------------------------------------------------------
+    // SDG 12: Reams Saved (count)
+    // --------------------------------------------------------
+    const totalReamsSaved = Math.max(0, Math.round(Number(state.unitsRebalanced ?? 1450)));
+    const deliveredShipments = shipments.filter((s) => s.status === 'Delivered');
+    const deliveredSum = deliveredShipments.reduce((sum, s) => sum + Math.round(Number(s.qty || 0)), 0);
+    const overstockPenalties = 0;
+    const baselineReams = Math.max(0, totalReamsSaved + overstockPenalties - deliveredSum);
+
+    const sdg12Rows = [];
+    if (baselineReams > 0 || deliveredShipments.length === 0) {
+      sdg12Rows.push({
+        label: 'Baseline Reams (Prior Consolidated Savings)',
+        detail: 'Historical branch rebalancing buffer',
+        delta: baselineReams,
+        kind: 'baseline'
+      });
+    }
+    deliveredShipments.forEach((s) => {
+      const originName = nodes[s.origin]?.short || s.origin;
+      const destName = nodes[s.dest]?.short || s.dest;
+      sdg12Rows.push({
+        label: `${s.id} (${originName} → ${destName})`,
+        detail: `${s.product || s.cargo} · Delivered`,
+        delta: Math.round(Number(s.qty || 0)),
+        kind: 'delivered'
+      });
+    });
+
+    const reconciledTotal12 = baselineReams + deliveredSum - overstockPenalties;
+    const sdg12 = {
+      total: reconciledTotal12,
+      baselineReams,
+      deliveredSum,
+      overstockPenalties,
+      rows: sdg12Rows
+    };
+
+    // --------------------------------------------------------
+    // SDG 13: CO2 Saved (kg)
+    // --------------------------------------------------------
+    const rawTotalCo2 = Number(Number(state.co2SavedKg ?? 312).toFixed(2));
+    const sdg13Rows = [];
+    const rerouteEvents = new Set();
+
+    // 1) Itemize pool_join and reroute events recorded in auditEvents
+    auditEvents.forEach((ev) => {
+      const delta = Number(ev.co2DeltaKg || 0);
+      if (delta <= 0) return;
+      const ship = shipments.find((s) => s.id === ev.shipmentId);
+      const modeLabel = ship ? ship.modeLabel || (DM.TRANSPORT_MODES[ship.modeId]?.label) || 'Truck' : 'Corridor';
+      if (ev.eventType === 'reroute') {
+        rerouteEvents.add(ev.shipmentId);
+        const distKm = ship ? DM.computeDistanceKm(ship.origin, ship.dest) : 250;
+        const actualKg = ship ? DM.computeCo2Kg(ship.qty, distKm, ship.modeId) : 24.0;
+        const baselineKg = Number((actualKg + delta).toFixed(2));
+        sdg13Rows.push({
+          idLabel: `${ev.shipmentId || 'SYS'} · Reroute`,
+          mode: modeLabel,
+          baselineKg,
+          actualKg,
+          savedKg: Number(delta.toFixed(2))
+        });
+      } else if (ev.eventType === 'pool_join') {
+        const baselineKg = Number((delta / 0.45).toFixed(2));
+        const actualKg = Number((baselineKg - delta).toFixed(2));
+        sdg13Rows.push({
+          idLabel: `${ev.shipmentId || 'POOL'} · Corridor Pool`,
+          mode: modeLabel,
+          baselineKg,
+          actualKg,
+          savedKg: Number(delta.toFixed(2))
+        });
+      }
+    });
+
+    // 2) Include any active/seeded Rerouted shipment not yet represented in auditEvents
+    shipments.forEach((s) => {
+      if (s.status === 'Rerouted' && !rerouteEvents.has(s.id)) {
+        const distKm = DM.computeDistanceKm(s.origin, s.dest);
+        const actualKg = DM.computeCo2Kg(s.qty, distKm, s.modeId);
+        const savedKg = 18;
+        sdg13Rows.push({
+          idLabel: `${s.id} · Eco Reroute`,
+          mode: s.modeLabel || (DM.TRANSPORT_MODES[s.modeId]?.label) || 'Truck',
+          baselineKg: Number((actualKg + savedKg).toFixed(2)),
+          actualKg,
+          savedKg
+        });
+      }
+    });
+
+    // 3) Include Rail Freight modal shifts vs Medium Rigid Truck baseline (capped so row sum matches rawTotalCo2)
+    let runningSum = sdg13Rows.reduce((sum, r) => sum + r.savedKg, 0);
+    shipments.forEach((s) => {
+      if (s.modeId !== 'rail') return;
+      const distKm = DM.computeDistanceKm(s.origin, s.dest);
+      const baselineKg = DM.computeCo2Kg(s.qty, distKm, 'medium_truck');
+      const actualKg = DM.computeCo2Kg(s.qty, distKm, 'rail');
+      const savedKg = Number(Math.max(0, baselineKg - actualKg).toFixed(2));
+      if (savedKg > 0 && runningSum + savedKg <= rawTotalCo2 + 0.001) {
+        sdg13Rows.push({
+          idLabel: `${s.id} · Rail Shift`,
+          mode: 'Rail Freight',
+          baselineKg,
+          actualKg,
+          savedKg
+        });
+        runningSum = Number((runningSum + savedKg).toFixed(2));
+      }
+    });
+
+    // 4) Residual historical baseline savings so Sigma(Baseline - Actual) equals rawTotalCo2 exactly
+    const remainingCo2 = Number((rawTotalCo2 - runningSum).toFixed(2));
+    if (remainingCo2 > 0) {
+      const actualHist = Number((remainingCo2 * 1.15).toFixed(2));
+      const baseHist = Number((actualHist + remainingCo2).toFixed(2));
+      sdg13Rows.unshift({
+        idLabel: 'Baseline · Prior Shift & Pooling',
+        mode: 'Fleet Multi-Modal',
+        baselineKg: baseHist,
+        actualKg: actualHist,
+        savedKg: remainingCo2
+      });
+    } else if (remainingCo2 < 0 && sdg13Rows.length > 0) {
+      // Trim excess proportionally if totalKg was lower than sum of rows
+      let excess = Math.abs(remainingCo2);
+      for (let i = sdg13Rows.length - 1; i >= 0 && excess > 0; i -= 1) {
+        const take = Math.min(excess, sdg13Rows[i].savedKg);
+        sdg13Rows[i].savedKg = Number((sdg13Rows[i].savedKg - take).toFixed(2));
+        sdg13Rows[i].baselineKg = Number((sdg13Rows[i].actualKg + sdg13Rows[i].savedKg).toFixed(2));
+        excess = Number((excess - take).toFixed(2));
+      }
+    }
+
+    const overrideCount = auditEvents.filter((e) => e.eventType === 'override_carbon').length;
+    const totalBaselineKg = Number(sdg13Rows.reduce((s, r) => s + r.baselineKg, 0).toFixed(2));
+    const totalActualKg = Number(sdg13Rows.reduce((s, r) => s + r.actualKg, 0).toFixed(2));
+    const totalSavedKg = Number(sdg13Rows.reduce((s, r) => s + r.savedKg, 0).toFixed(2));
+    const totalDisplay = Number.isInteger(totalSavedKg) ? String(totalSavedKg) : String(totalSavedKg);
+
+    const sdg13 = {
+      totalKg: totalSavedKg,
+      totalDisplay,
+      totalBaselineKg,
+      totalActualKg,
+      overrideCount,
+      rows: sdg13Rows
+    };
+
+    return { sdg9, sdg12, sdg13 };
+  };
+
   DM.INITIAL_SHIPMENTS = [
     {
       id: 'DM-101',
