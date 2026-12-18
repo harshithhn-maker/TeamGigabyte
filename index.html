@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Dunder Mifflin Supply Chain Command Center — CP1: Shipment Tracker</title>
+  <title>Dunder Mifflin Supply Chain Command Center — CP3: Supplier Scorecard</title>
   <!-- Tailwind CSS (non-blocking so slow CDN never freezes initial render) -->
   <script async src="https://cdn.tailwindcss.com"></script>
   <!-- Leaflet CSS (non-blocking preload) & fallback SVG if offline -->
@@ -14,9 +14,9 @@
 
   <!-- Top Navigation / Command Header -->
   <header class="sticky top-0 z-30 bg-slate-900/95 backdrop-blur border-b border-slate-800 px-4 sm:px-6 py-3">
-    <div class="max-w-[1600px] mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+    <div class="max-w-[1600px] mx-auto topbar-inner flex flex-wrap items-center justify-between gap-3">
       <!-- Branding -->
-      <div class="flex items-center gap-3">
+      <div class="flex items-center gap-3 min-w-0">
         <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-700 flex items-center justify-center shadow-lg shadow-blue-900/40 shrink-0 border border-blue-400/30">
           <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
@@ -25,16 +25,16 @@
         <div>
           <div class="flex items-center gap-2 flex-wrap">
             <h1 class="text-base sm:text-lg font-bold tracking-tight text-white">Dunder Mifflin Command Center</h1>
-            <span class="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded-full bg-blue-500/15 text-blue-400 border border-blue-500/30">Path 4</span>
+            <span class="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded-full bg-blue-500/15 text-blue-400 border border-blue-500/30">PATH 4 · CP3</span>
           </div>
-          <p class="text-xs text-slate-400">Real-Time Supply Chain Visibility</p>
+          <p class="text-xs text-slate-400">Real-Time Shipment Visibility, Restock Planner &amp; Supplier Scorecard</p>
         </div>
       </div>
 
       <!-- Global Real-Time Controls -->
-      <div class="flex flex-wrap items-center gap-2">
+      <div class="topbar-controls flex flex-wrap items-center gap-2 py-0.5">
         <!-- Live Status Pill -->
-        <div id="liveBadge" class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-green-500/10 border border-green-500/30 text-green-400 text-xs font-medium">
+        <div id="liveBadge" class="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-green-500/10 border border-green-500/30 text-green-400 text-xs font-medium whitespace-nowrap shrink-0">
           <span class="relative flex h-2 w-2">
             <span id="livePing" class="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75"></span>
             <span id="liveDot" class="relative inline-flex rounded-full h-2 w-2 bg-green-500"></span>
@@ -43,7 +43,7 @@
         </div>
 
         <!-- Play / Pause Toggle -->
-        <button id="toggleSimBtn" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition flex items-center gap-1.5">
+        <button id="toggleSimBtn" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition flex items-center gap-1.5 whitespace-nowrap shrink-0">
           <svg id="pauseIcon" class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20">
             <path d="M5 4h3v12H5V4zm7 0h3v12h-3V4z" />
           </svg>
@@ -54,7 +54,7 @@
         </button>
 
         <!-- Inject Disruption Button -->
-        <button id="injectDisruptionBtn" class="px-3 py-1.5 rounded-lg bg-red-600/20 hover:bg-red-600/30 border border-red-500/40 text-red-300 text-xs font-semibold transition flex items-center gap-1.5">
+        <button id="injectDisruptionBtn" class="px-2.5 py-1.5 rounded-lg bg-red-600/20 hover:bg-red-600/30 border border-red-500/40 text-red-300 text-xs font-semibold transition flex items-center gap-1.5 whitespace-nowrap shrink-0">
           <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
           </svg>
@@ -62,7 +62,7 @@
         </button>
 
         <!-- Update Status Button -->
-        <button id="openUpdateModalBtn" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition flex items-center gap-1.5">
+        <button id="openUpdateModalBtn" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition flex items-center gap-1.5 whitespace-nowrap shrink-0">
           <svg class="w-3.5 h-3.5 text-purple-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
           </svg>
@@ -70,12 +70,22 @@
         </button>
 
         <!-- Reset Demo Button -->
-        <button id="resetDemoBtn" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-medium transition">
+        <button id="resetDemoBtn" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-medium transition whitespace-nowrap shrink-0">
           Reset Demo
         </button>
 
+        <!-- Branch View Switcher -->
+        <select id="branchViewSelect" title="Switch to Dedicated Branch Dashboard" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition shrink-0">
+          <option value="">Global Command View</option>
+          <option value="central">Branch: Central WH (Bengaluru)</option>
+          <option value="mysuru">Branch: Mysuru</option>
+          <option value="hubballi">Branch: Hubballi</option>
+          <option value="mangaluru">Branch: Mangaluru</option>
+          <option value="kalaburagi">Branch: Kalaburagi</option>
+        </select>
+
         <!-- New Shipment Button -->
-        <button id="openModalBtn" class="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-sm shadow-blue-900/50 transition flex items-center gap-1.5">
+        <button id="openModalBtn" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-sm shadow-blue-900/50 transition flex items-center gap-1.5 whitespace-nowrap shrink-0">
           <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
           </svg>
@@ -85,8 +95,90 @@
     </div>
   </header>
 
+  <!-- Backdrop for Maximized Minimap Overlay -->
+  <div id="mapBackdrop" class="map-backdrop hidden"></div>
+
   <!-- Main Dashboard Container -->
   <main class="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-5 space-y-5">
+
+    <!-- Dedicated Per-Branch Dashboard (shown when a branch is selected) -->
+    <section id="branchDashboardSection" class="hidden space-y-5">
+      <div class="bg-slate-800 border border-slate-700 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded bg-blue-500/20 text-blue-300 border border-blue-500/30">Branch View</span>
+            <h2 id="branchDashTitle" class="text-base sm:text-lg font-bold text-white">Branch Dashboard</h2>
+          </div>
+          <p id="branchDashMeta" class="text-xs text-slate-400 mt-0.5">Live inventory, daily burn rate, shipments, and carbon override log</p>
+        </div>
+        <button id="branchBackGlobalBtn" type="button" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-600 text-slate-200 text-xs font-semibold transition">
+          ← Global Dashboard
+        </button>
+      </div>
+
+      <!-- Branch KPI Strip -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div class="bg-slate-800 border border-slate-700 rounded-xl p-4">
+          <div class="text-xs text-slate-400 font-medium">Stock vs. Capacity</div>
+          <div id="branchKpiStock" class="text-xl sm:text-2xl font-bold font-mono tabular-nums text-white mt-1">0 / 0</div>
+          <div id="branchKpiStockSub" class="text-[11px] text-slate-400 mt-1">0% utilized</div>
+        </div>
+        <div class="bg-slate-800 border border-slate-700 rounded-xl p-4">
+          <div class="text-xs text-slate-400 font-medium">Estimated Days Left</div>
+          <div id="branchKpiDaysLeft" class="text-xl sm:text-2xl font-bold font-mono tabular-nums text-amber-400 mt-1">—</div>
+          <div class="text-[11px] text-slate-400 mt-1">At current branch burn rate</div>
+        </div>
+        <div class="bg-slate-800 border border-slate-700 rounded-xl p-4">
+          <div class="text-xs text-slate-400 font-medium">Avg Daily Usage</div>
+          <div id="branchKpiUsage" class="text-xl sm:text-2xl font-bold font-mono tabular-nums text-blue-400 mt-1">0</div>
+          <div class="text-[11px] text-slate-400 mt-1">Units / day across SKUs</div>
+        </div>
+        <div class="bg-slate-800 border border-slate-700 rounded-xl p-4">
+          <div class="text-xs text-slate-400 font-medium">Incoming Quantity</div>
+          <div id="branchKpiIncoming" class="text-xl sm:text-2xl font-bold font-mono tabular-nums text-green-400 mt-1">0</div>
+          <div class="text-[11px] text-slate-400 mt-1">Active inbound freight</div>
+        </div>
+      </div>
+
+      <!-- Branch SKU Inventory & Inbound/Outbound Shipments -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">
+        <div class="bg-slate-800 border border-slate-700 rounded-xl p-4 space-y-3">
+          <h3 class="text-sm font-semibold text-white">Branch SKU Inventory & Restock Guardrails</h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="bg-slate-900 border-b border-slate-700 text-[10px] uppercase tracking-wider text-slate-400">
+                  <th class="py-2 px-3">Product</th>
+                  <th class="py-2 px-3">On Hand</th>
+                  <th class="py-2 px-3">Usage/d</th>
+                  <th class="py-2 px-3">Incoming</th>
+                  <th class="py-2 px-3">Run-Out</th>
+                </tr>
+              </thead>
+              <tbody id="branchSkuTableBody" class="divide-y divide-slate-700/60"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="bg-slate-800 border border-slate-700 rounded-xl p-4 space-y-3">
+          <h3 class="text-sm font-semibold text-white">Inbound & Outbound Shipments</h3>
+          <div id="branchShipmentsList" class="space-y-2 max-h-64 overflow-y-auto text-xs"></div>
+        </div>
+      </div>
+
+      <!-- Usage History & Branch Carbon/Audit Log -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">
+        <div class="bg-slate-800 border border-slate-700 rounded-xl p-4 space-y-3">
+          <h3 class="text-sm font-semibold text-white">Previous Daily Usage History</h3>
+          <div id="branchUsageLogsList" class="space-y-2 max-h-56 overflow-y-auto text-xs"></div>
+        </div>
+
+        <div class="bg-slate-800 border border-slate-700 rounded-xl p-4 space-y-3">
+          <h3 class="text-sm font-semibold text-white">Branch Activity & Carbon Override Log</h3>
+          <div id="branchAuditLogList" class="space-y-2 max-h-56 overflow-y-auto text-xs"></div>
+        </div>
+      </div>
+    </section>
 
     <!-- Row 1: KPI Summary Cards -->
     <section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
@@ -152,24 +244,25 @@
     </section>
 
     <!-- Row 2: Interactive Network Map + Live Event Log -->
-    <section class="grid grid-cols-1 xl:grid-cols-3 gap-4 sm:gap-5">
+    <section class="grid grid-cols-1 xl:grid-cols-3 gap-4 sm:gap-5 items-start">
       <!-- Live Map Container (2 columns) -->
-      <div class="xl:col-span-2 bg-slate-800 border border-slate-700 rounded-xl overflow-hidden flex flex-col">
+      <div id="mapPanelCard" class="xl:col-span-2 bg-slate-800 border border-slate-700 rounded-xl overflow-hidden flex flex-col">
         <div class="px-4 py-3 border-b border-slate-700 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 class="text-sm font-semibold text-white flex items-center gap-2">
               <svg class="w-4 h-4 text-blue-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" /><path stroke-linecap="round" stroke-linejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
               Live Regional Network Map
             </h2>
-            <p class="text-[11px] text-slate-400">Click any branch node or moving shipment marker to inspect telemetry details.</p>
+            <p class="text-[11px] text-slate-400">Click any shipment marker, route edge, or branch node to inspect telemetry details.</p>
           </div>
-          <!-- Legend & Map Mode Toggle -->
-          <div class="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
+          <!-- Legend, Map Mode, Zoom Lock & Maximize Toggle -->
+          <div class="flex flex-wrap items-center gap-2.5 text-[11px] text-slate-300">
             <div class="inline-flex rounded-lg bg-slate-900 border border-slate-700 p-0.5">
               <button id="mapModeGeoBtn" type="button" class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-blue-600 text-white transition">Live Map (OSM)</button>
               <button id="mapModeSvgBtn" type="button" class="px-2 py-0.5 rounded-md text-[10px] font-semibold text-slate-400 hover:text-white transition">Topology SVG</button>
             </div>
             <button id="mapZoomLockBtn" type="button" title="Lock or unlock map zoom" class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-900 text-slate-300 border border-slate-700 hover:text-white transition">Lock Zoom</button>
+            <button id="mapMaximizeBtn" type="button" title="Maximize minimap" class="px-2.5 py-0.5 rounded-md text-[10px] font-semibold bg-slate-900 text-slate-200 border border-slate-700 hover:bg-slate-700 transition">⤢ Maximize</button>
             <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-blue-500"></span>In Transit</span>
             <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>Delayed</span>
             <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-red-500"></span>Missing</span>
@@ -178,12 +271,12 @@
           </div>
         </div>
 
-        <div class="relative flex-1 bg-slate-900 min-h-[360px] flex items-center justify-center p-2">
+        <div id="mapViewport" class="map-wrapper map-viewport-fixed bg-slate-900 flex items-center justify-center">
           <!-- Free Keyless OpenStreetMap Leaflet Map -->
           <div id="geoMap" class="dm-osm-container hidden absolute inset-0 w-full h-full z-10"></div>
 
           <!-- Offline-Safe SVG Topology Map -->
-          <svg id="networkSvg" viewBox="0 0 800 380" class="w-full h-auto max-h-[380px] select-none">
+          <svg id="networkSvg" viewBox="0 0 800 380" preserveAspectRatio="xMidYMid meet" class="w-full h-full select-none">
             <defs>
               <pattern id="gridPattern" width="32" height="32" patternUnits="userSpaceOnUse">
                 <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#1e293b" stroke-width="0.6" />
@@ -199,7 +292,7 @@
           </svg>
 
           <!-- Floating Inspector Card -->
-          <div id="mapInspector" class="hidden absolute bottom-3 left-3 z-[1000] max-w-xs w-full sm:w-72 bg-slate-800/95 backdrop-blur border border-slate-700 rounded-xl p-3 shadow-2xl">
+          <div id="mapInspector" class="map-inspector-panel hidden absolute bottom-3 left-3 z-[1000] max-w-xs w-[calc(100%-24px)] sm:w-80 bg-slate-800/95 backdrop-blur border border-slate-700 rounded-xl p-3 shadow-2xl">
             <div class="flex items-start justify-between gap-2">
               <div>
                 <div id="inspectorType" class="text-[10px] font-semibold uppercase tracking-wider text-blue-400">Details</div>
@@ -213,7 +306,7 @@
       </div>
 
       <!-- Right Column: Live Event / Telemetry Log -->
-      <div class="bg-slate-800 border border-slate-700 rounded-xl flex flex-col max-h-[450px] xl:max-h-none">
+      <div class="bg-slate-800 border border-slate-700 rounded-xl flex flex-col h-[452px]">
         <div class="px-4 py-3 border-b border-slate-700 flex items-center justify-between">
           <h2 class="text-sm font-semibold text-white flex items-center gap-2">
             <svg class="w-4 h-4 text-green-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
@@ -250,19 +343,19 @@
         </div>
       </div>
 
-      <div class="overflow-x-auto">
+      <div class="shipment-table-scroll overflow-x-auto w-full">
         <table class="w-full text-left border-collapse">
           <thead>
             <tr class="bg-slate-900/80 border-b border-slate-700 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              <th class="py-3 px-4">Tracking ID</th>
-              <th class="py-3 px-4">Product Type</th>
-              <th class="py-3 px-4">Product</th>
-              <th class="py-3 px-4">Qty</th>
-              <th class="py-3 px-4">Origin → Dest</th>
-              <th class="py-3 px-4">Current City</th>
-              <th class="py-3 px-4">ETA / Progress</th>
-              <th class="py-3 px-4">Status</th>
-              <th class="py-3 px-4 text-right">Actions</th>
+              <th class="py-3 px-3 whitespace-nowrap">Tracking ID</th>
+              <th class="py-3 px-3 whitespace-nowrap">Product Type</th>
+              <th class="py-3 px-3 whitespace-nowrap">Product</th>
+              <th class="py-3 px-3 whitespace-nowrap">Qty</th>
+              <th class="py-3 px-3 whitespace-nowrap">Origin → Dest</th>
+              <th class="py-3 px-3 whitespace-nowrap">Current City</th>
+              <th class="py-3 px-3 whitespace-nowrap">ETA / Progress</th>
+              <th class="py-3 px-3 whitespace-nowrap">Status</th>
+              <th class="py-3 pl-3 pr-4 text-right whitespace-nowrap">Actions</th>
             </tr>
           </thead>
           <tbody id="shipmentTableBody" class="divide-y divide-slate-700/60 text-xs">
@@ -277,16 +370,35 @@
 
     <!-- Row 4: Restock Planner (Auto-Discovered from Shipment Destinations) -->
     <section class="bg-slate-800 border border-slate-700 rounded-xl p-4 space-y-4">
-      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div>
           <h2 class="text-sm font-semibold text-white">Restock &amp; Usage Planner</h2>
-          <p class="text-[11px] text-slate-400">Items are automatically picked up from shipment destinations. Track stock on hand, daily usage, run-out date, and order/expedite recommendations.</p>
+          <p class="text-[11px] text-slate-400">Sorted by earliest run-out date. Track stock on hand, daily burn rate, and action alerts.</p>
         </div>
-        <span class="text-[10px] font-mono px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300 self-start">SQLite · shipments.db</span>
+        <div class="flex flex-wrap items-center gap-2">
+          <input id="restockSearchInput" type="search" placeholder="Search SKU..." class="w-36 sm:w-44 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500" />
+          <select id="restockBranchFilter" class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-blue-500">
+            <option value="All">All Branches</option>
+            <option value="central">Bengaluru WH</option>
+            <option value="mysuru">Mysuru</option>
+            <option value="hubballi">Hubballi</option>
+            <option value="mangaluru">Mangaluru</option>
+            <option value="kalaburagi">Kalaburagi</option>
+          </select>
+          <div class="inline-flex items-center rounded-lg bg-slate-900 border border-slate-700 p-0.5">
+            <button id="restockActionOnlyBtn" type="button" aria-pressed="true" class="px-2.5 py-1 rounded-md bg-amber-500/20 border border-amber-500/50 text-amber-200 text-xs font-semibold transition">
+              Action Needed Only
+            </button>
+            <button id="restockShowAllBtn" type="button" aria-pressed="false" class="px-2.5 py-1 rounded-md text-slate-300 hover:text-white text-xs font-semibold transition">
+              Show All (0)
+            </button>
+          </div>
+          <span class="text-[10px] font-mono px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300">SQLite · shipments.db</span>
+        </div>
       </div>
 
-      <!-- Restock Table -->
-      <div class="overflow-x-auto border border-slate-700 rounded-lg">
+      <!-- Restock Table (Compact Scrollable + Sticky Header) -->
+      <div class="restock-table-scroll border border-slate-700 rounded-lg">
         <table class="w-full text-left border-collapse">
           <thead>
             <tr class="bg-slate-900/90 border-b border-slate-700 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
@@ -296,6 +408,7 @@
               <th class="py-2.5 px-3">Avg Daily Usage</th>
               <th class="py-2.5 px-3">Incoming Qty</th>
               <th class="py-2.5 px-3">Lead / Safety</th>
+              <th class="py-2.5 px-3">Days Left</th>
               <th class="py-2.5 px-3">Run-Out Date</th>
               <th class="py-2.5 px-3">Recommendation</th>
               <th class="py-2.5 px-3 text-right">Action</th>
@@ -305,11 +418,14 @@
         </table>
       </div>
 
-      <!-- Stock Entry & Usage Logging Forms -->
+      <!-- Stock Entry & Usage Logging Forms (Synchronized Live Selection) -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <form id="restockEntryForm" class="bg-slate-900 border border-slate-700 rounded-lg p-3 space-y-2.5 text-xs">
-          <div class="font-semibold text-white">Stock Count Entry</div>
-          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-semibold text-white">Stock Count Entry</span>
+            <span id="restockFormStockBadge" class="px-2 py-0.5 rounded bg-blue-500/15 border border-blue-500/30 font-mono tabular-nums text-[10px] text-blue-300 font-semibold">Live Stock: —</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <select id="restockBranch" class="bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-white">
               <option value="mysuru">Mysuru</option>
               <option value="mangaluru">Mangaluru</option>
@@ -322,15 +438,15 @@
           </div>
           <div class="grid grid-cols-3 gap-2">
             <div>
-              <label class="block text-[10px] text-slate-400 mb-0.5">Stock Count</label>
-              <input id="restockStockInput" type="number" min="0" value="30" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 font-mono tabular-nums text-white" required />
+              <label for="restockStockInput" class="block text-[10px] text-slate-300 font-medium mb-0.5">Stock Count</label>
+              <input id="restockStockInput" type="number" min="0" value="90" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 font-mono tabular-nums text-white" required />
             </div>
             <div>
-              <label class="block text-[10px] text-slate-400 mb-0.5">Delivery Days</label>
+              <label for="restockDeliveryDays" class="block text-[10px] text-slate-300 font-medium mb-0.5">Delivery Days</label>
               <input id="restockDeliveryDays" type="number" min="1" max="30" value="2" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 font-mono tabular-nums text-white" required />
             </div>
             <div>
-              <label class="block text-[10px] text-slate-400 mb-0.5">Safety Days</label>
+              <label for="restockSafetyDays" class="block text-[10px] text-slate-300 font-medium mb-0.5">Safety Days</label>
               <input id="restockSafetyDays" type="number" min="0" max="30" value="2" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 font-mono tabular-nums text-white" required />
             </div>
           </div>
@@ -338,14 +454,73 @@
         </form>
 
         <form id="usageLogForm" class="bg-slate-900 border border-slate-700 rounded-lg p-3 space-y-2.5 text-xs">
-          <div class="font-semibold text-white">Daily Usage Logging</div>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <select id="usageItemSelect" class="sm:col-span-2 bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-white"></select>
-            <input id="usageQtyInput" type="number" min="1" value="10" placeholder="Qty used" class="bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 font-mono tabular-nums text-white" required />
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-semibold text-white">Daily Usage Logging</span>
+            <span id="usageFormStockBadge" class="px-2 py-0.5 rounded bg-blue-500/15 border border-blue-500/30 font-mono tabular-nums text-[10px] text-blue-300 font-semibold">Live Stock: —</span>
           </div>
-          <p class="text-[11px] text-slate-400">Logs daily usage to update average daily usage and run-out date (does not deduct from stock on hand).</p>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <select id="usageBranch" class="bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-white">
+              <option value="mysuru">Mysuru</option>
+              <option value="mangaluru">Mangaluru</option>
+              <option value="hubballi">Hubballi</option>
+              <option value="kalaburagi">Kalaburagi</option>
+              <option value="central">Central WH (Bengaluru)</option>
+            </select>
+            <select id="usageProductType" class="bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-white"></select>
+            <select id="usageProduct" class="bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-white"></select>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
+            <div>
+              <label for="usageQtyInput" class="block text-[10px] text-slate-300 font-medium mb-0.5">Reams Used Today</label>
+              <input id="usageQtyInput" type="number" min="1" value="10" placeholder="Reams used" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 font-mono tabular-nums text-white" required />
+            </div>
+            <div class="sm:col-span-2 bg-purple-500/15 border border-purple-500/40 rounded px-2.5 py-1.5 text-[11px] font-medium text-purple-100">
+              Burn-rate audit only — <b>does NOT deduct</b> from Stock on Hand (updates Avg Daily Usage &amp; Run-Out Date).
+            </div>
+          </div>
           <button type="submit" class="px-3 py-1.5 rounded bg-purple-600 hover:bg-purple-500 text-white font-semibold transition">Log Usage</button>
         </form>
+      </div>
+    </section>
+
+    <!-- Row 3B: Supplier Performance & Reliability Scorecard (CP3) -->
+    <section id="supplierScorecardSection" class="bg-slate-800 border border-slate-700 rounded-xl p-4 space-y-4">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2">
+        <div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <h2 class="text-sm font-semibold text-white">Supplier Performance &amp; Reliability Scorecard</h2>
+            <span class="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded bg-purple-500/20 text-purple-300 border border-purple-500/30">CP3 Live</span>
+          </div>
+          <p class="text-[11px] text-slate-400">Click any column header to sort. Weighted score penalizes transit delays and missing-paper telemetry anomalies.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-[10px]">
+          <span class="px-2 py-0.5 rounded-full bg-green-500/15 border border-green-500/30 text-green-300 font-semibold">Trusted ≥85</span>
+          <span class="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 font-semibold">Watchlist 60–84</span>
+          <span class="px-2 py-0.5 rounded-full bg-red-500/15 border border-red-500/40 text-red-300 font-semibold">Critical Risk &lt;60</span>
+        </div>
+      </div>
+
+      <!-- Recommended Backup Vendor Callout -->
+      <div id="supplierBackupBanner" class="bg-slate-900 border border-slate-700 rounded-lg p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <!-- Populated dynamically -->
+      </div>
+
+      <!-- Sortable Supplier Table -->
+      <div class="overflow-x-auto border border-slate-700 rounded-lg">
+        <table id="supplierScorecardTable" class="w-full text-left border-collapse">
+          <thead>
+            <tr class="bg-slate-900/90 border-b border-slate-700 text-[10px] font-semibold uppercase tracking-wider text-slate-400 select-none">
+              <th data-sort-supplier="name" class="supplier-sort-th cursor-pointer hover:text-white py-2.5 px-3 whitespace-nowrap">Supplier Name ↕</th>
+              <th data-sort-supplier="totalShipments" class="supplier-sort-th cursor-pointer hover:text-white py-2.5 px-3 whitespace-nowrap">Total Shipments ↕</th>
+              <th data-sort-supplier="onTimeRatePct" class="supplier-sort-th cursor-pointer hover:text-white py-2.5 px-3 whitespace-nowrap">On-Time % ↕</th>
+              <th data-sort-supplier="avgDelayHrs" class="supplier-sort-th cursor-pointer hover:text-white py-2.5 px-3 whitespace-nowrap">Avg Delay ↕</th>
+              <th data-sort-supplier="missingAnomalyCount" class="supplier-sort-th cursor-pointer hover:text-white py-2.5 px-3 whitespace-nowrap">Missing Anomalies ↕</th>
+              <th data-sort-supplier="reliabilityScore" class="supplier-sort-th cursor-pointer hover:text-white py-2.5 px-3 whitespace-nowrap min-w-[170px]">Reliability Score ↕</th>
+              <th data-sort-supplier="trustTier" class="supplier-sort-th cursor-pointer hover:text-white py-2.5 px-3 text-right whitespace-nowrap">Trust Tier ↕</th>
+            </tr>
+          </thead>
+          <tbody id="supplierTableBody" class="divide-y divide-slate-700/60 text-xs"></tbody>
+        </table>
       </div>
     </section>
 
@@ -376,21 +551,24 @@
         </div>
 
         <div class="grid grid-cols-3 gap-2.5 mt-4">
-          <div class="bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-center">
+          <button id="sdg9Card" type="button" title="Inspect SDG 9 Resilience calculation" class="sdg-card-btn relative bg-slate-900 border border-slate-700 hover:border-blue-500/60 rounded-lg p-2.5 pt-5 text-center w-full">
+            <span class="absolute top-1.5 right-1.5 text-[9px] text-slate-400">ⓘ View math</span>
             <div class="text-[10px] font-bold text-blue-400 uppercase tracking-wide">SDG 9</div>
             <div id="sdg9Val" class="text-lg font-bold font-mono tabular-nums text-white mt-0.5">94%</div>
             <div class="text-[10px] text-slate-400 leading-tight mt-0.5">Resilience</div>
-          </div>
-          <div class="bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-center">
+          </button>
+          <button id="sdg12Card" type="button" title="Inspect SDG 12 Reams Saved ledger" class="sdg-card-btn relative bg-slate-900 border border-slate-700 hover:border-amber-500/60 rounded-lg p-2.5 pt-5 text-center w-full">
+            <span class="absolute top-1.5 right-1.5 text-[9px] text-slate-400">ⓘ View math</span>
             <div class="text-[10px] font-bold text-amber-400 uppercase tracking-wide">SDG 12</div>
             <div id="sdg12Val" class="text-lg font-bold font-mono tabular-nums text-white mt-0.5">1,450</div>
-            <div class="text-[10px] text-slate-400 leading-tight mt-0.5">Units Saved</div>
-          </div>
-          <div class="bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-center">
+            <div class="text-[10px] text-slate-400 leading-tight mt-0.5">Reams Saved</div>
+          </button>
+          <button id="sdg13Card" type="button" title="Inspect SDG 13 CO₂ Saved ledger" class="sdg-card-btn relative bg-slate-900 border border-slate-700 hover:border-green-500/60 rounded-lg p-2.5 pt-5 text-center w-full">
+            <span class="absolute top-1.5 right-1.5 text-[9px] text-slate-400">ⓘ View math</span>
             <div class="text-[10px] font-bold text-green-400 uppercase tracking-wide">SDG 13</div>
             <div id="sdg13Val" class="text-lg font-bold font-mono tabular-nums text-green-400 mt-0.5">312 kg</div>
             <div class="text-[10px] text-slate-400 leading-tight mt-0.5">CO₂ Saved</div>
-          </div>
+          </button>
         </div>
       </div>
     </section>
@@ -449,14 +627,18 @@
           <div id="dispatchPreviewMap" class="dm-osm-container w-full h-36 rounded-lg overflow-hidden border border-slate-700 bg-slate-900"></div>
         </div>
 
-        <div class="grid grid-cols-3 gap-3">
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div>
             <label class="block text-slate-300 mb-1 font-medium">Quantity</label>
             <input id="formQty" type="number" min="1" max="5000" step="1" value="25" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 font-mono tabular-nums text-white focus:outline-none focus:border-blue-500" required />
           </div>
           <div>
+            <label class="block text-slate-300 mb-1 font-medium">Transport Mode</label>
+            <select id="formMode" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-white focus:outline-none focus:border-blue-500"></select>
+          </div>
+          <div>
             <label class="block text-slate-300 mb-1 font-medium">Carrier</label>
-            <select id="formCarrier" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500">
+            <select id="formCarrier" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-white focus:outline-none focus:border-blue-500">
               <option value="Dunder Fleet Express">Dunder Fleet Express</option>
               <option value="Malnad Freight Co.">Malnad Freight Co.</option>
               <option value="Deccan Paper Haulers">Deccan Paper Haulers</option>
@@ -465,7 +647,54 @@
           </div>
           <div>
             <label class="block text-slate-300 mb-1 font-medium">Expected Delivery</label>
-            <input id="formExpectedDate" type="date" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 font-mono tabular-nums text-white focus:outline-none focus:border-blue-500" required />
+            <input id="formExpectedDate" type="date" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 font-mono tabular-nums text-white focus:outline-none focus:border-blue-500" required />
+          </div>
+        </div>
+
+        <!-- Same-Corridor Shipment Pooling Offer -->
+        <div id="poolOfferBanner" class="hidden bg-purple-500/10 border border-purple-500/40 rounded-lg p-3 flex flex-wrap items-center justify-between gap-2">
+          <div class="text-[11px] text-purple-200">
+            <div class="font-semibold text-purple-300">Corridor Pooling Available</div>
+            <div id="poolOfferText">Active trip has spare capacity.</div>
+          </div>
+          <button id="poolOfferBtn" type="button" class="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-semibold transition shrink-0">
+            Pool Order
+          </button>
+        </div>
+
+        <!-- Live Pre-Order SDG Impact Preview -->
+        <div id="preOrderSdgPreview" class="bg-slate-900 border border-slate-700 rounded-lg p-3 space-y-2 text-[11px]">
+          <div class="flex items-center justify-between">
+            <span class="font-semibold text-white">Pre-Order SDG Impact Preview (Lead + Safety Buffer)</span>
+            <span id="previewDistanceLabel" class="font-mono text-slate-400">— km</span>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <div class="bg-slate-800/80 border border-slate-700 rounded p-2">
+              <div class="text-[10px] font-bold text-blue-400">SDG 9 · Resilience</div>
+              <div id="previewSdg9" class="text-slate-200 mt-0.5">—</div>
+            </div>
+            <div class="bg-slate-800/80 border border-slate-700 rounded p-2">
+              <div class="text-[10px] font-bold text-amber-400">SDG 12 · Buffer</div>
+              <div id="previewSdg12" class="text-slate-200 mt-0.5">—</div>
+            </div>
+            <div class="bg-slate-800/80 border border-slate-700 rounded p-2">
+              <div class="text-[10px] font-bold text-green-400">SDG 13 · Emissions</div>
+              <div id="previewSdg13" class="font-mono text-slate-200 mt-0.5">— kg CO₂</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Non-Mandatory Wait & Save Carbon Soft Alert -->
+        <div id="carbonAlertBox" class="hidden bg-amber-500/10 border border-amber-500/40 rounded-lg p-3 space-y-2 text-[11px]">
+          <div class="font-semibold text-amber-300">Wait &amp; Save Carbon Alert (Non-Mandatory)</div>
+          <div id="carbonAlertMessage" class="text-slate-200"></div>
+          <div class="flex flex-wrap items-center gap-2 pt-1">
+            <button id="carbonSwitchGreenerBtn" type="button" class="px-3 py-1.5 rounded-lg bg-green-600 hover:bg-green-500 text-white font-semibold transition">
+              Switch to Greener Option
+            </button>
+            <button id="carbonOverrideBtn" type="button" class="px-3 py-1.5 rounded-lg bg-amber-600/30 hover:bg-amber-600/50 border border-amber-500/50 text-amber-200 font-semibold transition">
+              Order Now Anyway (Override)
+            </button>
           </div>
         </div>
 
@@ -591,6 +820,42 @@
       </div>
     </div>
   </aside>
+
+  <!-- SDG Calculation Breakdown Modal -->
+  <div id="sdgBreakdownModal" class="hidden fixed inset-0 z-[1250] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+    <div class="bg-slate-800 border border-slate-700 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+      <div class="px-5 py-4 border-b border-slate-700 flex items-center justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2">
+            <span id="sdgModalBadge" class="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded border bg-blue-500/20 text-blue-300 border-blue-500/40">SDG</span>
+            <h3 id="sdgModalTitle" class="text-base font-bold text-white">Calculation Breakdown</h3>
+          </div>
+          <p id="sdgModalSubtitle" class="text-[11px] text-slate-400 mt-0.5">Live itemized derivation from telemetry state</p>
+        </div>
+        <button id="closeSdgModalBtn" type="button" class="text-slate-400 hover:text-white text-xl leading-none px-1">&times;</button>
+      </div>
+
+      <div class="p-5 space-y-4 overflow-y-auto text-xs">
+        <div class="bg-slate-900 border border-slate-700 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Formula</div>
+            <div id="sdgModalFormula" class="font-mono text-slate-200 mt-0.5">—</div>
+          </div>
+          <div class="text-right">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Headline Total</div>
+            <div id="sdgModalTotal" class="text-xl font-bold font-mono tabular-nums text-white mt-0.5">—</div>
+          </div>
+        </div>
+
+        <div id="sdgModalBody" class="space-y-3"></div>
+      </div>
+
+      <div class="px-5 py-3 border-t border-slate-700 bg-slate-900/60 flex items-center justify-between text-[11px] text-slate-400">
+        <span>Synced live with SSE telemetry updates</span>
+        <button id="closeSdgModalFooterBtn" type="button" class="px-3.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white font-semibold transition">Close</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Toast Container -->
   <div id="toastContainer" class="fixed bottom-4 right-4 z-[1300] flex flex-col gap-2 max-w-xs w-full pointer-events-none"></div>
