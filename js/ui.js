@@ -1413,18 +1413,48 @@
 
       if (memoCard) {
         const dec = DM.AppState.lastMemoDecision;
+        const esc = (v) =>
+          String(v ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
         if (dec) {
-          if (memoProv) memoProv.textContent = dec.provider || 'offline-replay';
-          memoCard.innerHTML = `
-            <div class="flex items-center justify-between text-[10px]">
-              <span class="uppercase font-bold text-purple-300 tracking-wider">Agent Decision JSON</span>
-              <span class="font-mono text-slate-400">${dec.provider}</span>
-            </div>
-            <div><span class="text-slate-400 font-semibold">thought:</span> <span class="text-slate-200">${dec.thought}</span></div>
-            <div><span class="text-slate-400 font-semibold">action_taken:</span> <span class="text-green-300 font-semibold">${dec.action_taken}</span></div>
-            <div class="flex flex-wrap gap-1 pt-0.5"><span class="text-slate-400 font-semibold">affected_branches:</span> ${(dec.affected_branches || []).map((b) => `<span class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-[10px] text-blue-300">${b}</span>`).join('') || '<span class="text-slate-400">none</span>'}</div>
-            <div class="font-mono text-[10px] text-amber-300 bg-slate-900 rounded p-1.5 border border-slate-700">sdg_delta: ${JSON.stringify(dec.sdg_delta || {})}</div>
-          `;
+          const isIgnored = dec.status === 'ignored' || dec.provider === 'Ignored';
+          const providerLabel = isIgnored ? 'Ignored' : (dec.provider || 'Fallback (Rule-based)');
+          const badgeStyleMap = {
+            Gemini: 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300',
+            Groq: 'bg-purple-500/15 border-purple-500/40 text-purple-300',
+            'Fallback (Rule-based)': 'bg-blue-500/15 border-blue-500/40 text-blue-300',
+            Ignored: 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+          };
+          const badgeCls = badgeStyleMap[providerLabel] || 'bg-slate-900 border-slate-700 text-slate-300';
+          if (memoProv) {
+            memoProv.textContent = providerLabel;
+            memoProv.className = `px-2 py-0.5 rounded border text-[10px] font-mono ${badgeCls}`;
+          }
+          if (isIgnored) {
+            memoCard.innerHTML = `
+              <div class="flex items-center justify-between gap-2 text-[10px]">
+                <span class="uppercase font-bold text-amber-300 tracking-wider">Memo Rejected · No Action Taken</span>
+                <span class="px-2 py-0.5 rounded border font-mono ${badgeCls}">${esc(providerLabel)}</span>
+              </div>
+              <div><span class="text-slate-400 font-semibold">status:</span> <span class="font-mono text-amber-300">ignored</span></div>
+              <div><span class="text-slate-400 font-semibold">reason:</span> <span class="text-slate-200">${esc(dec.reason || DM.MEMO_IGNORE_REASON)}</span></div>
+              <div class="text-[10px] text-slate-400 bg-slate-900 rounded p-1.5 border border-slate-700">Zero shipments, orders, policies, or audit logs were modified.</div>
+            `;
+          } else {
+            memoCard.innerHTML = `
+              <div class="flex items-center justify-between gap-2 text-[10px]">
+                <span class="uppercase font-bold text-purple-300 tracking-wider">Agent Decision JSON</span>
+                <span class="px-2 py-0.5 rounded border font-mono ${badgeCls}">${esc(providerLabel)}</span>
+              </div>
+              <div><span class="text-slate-400 font-semibold">thought:</span> <span class="text-slate-200">${esc(dec.thought)}</span></div>
+              <div><span class="text-slate-400 font-semibold">action_taken:</span> <span class="text-green-300 font-semibold">${esc(dec.action_taken)}</span></div>
+              <div class="flex flex-wrap gap-1 pt-0.5"><span class="text-slate-400 font-semibold">affected_branches:</span> ${(dec.affected_branches || []).map((b) => `<span class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-[10px] text-blue-300">${esc(b)}</span>`).join('') || '<span class="text-slate-400">none</span>'}</div>
+              <div class="font-mono text-[10px] text-amber-300 bg-slate-900 rounded p-1.5 border border-slate-700">sdg_delta: ${esc(JSON.stringify(dec.sdg_delta || {}))}</div>
+            `;
+          }
         }
       }
     }

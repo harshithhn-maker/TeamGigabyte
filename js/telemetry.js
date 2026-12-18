@@ -424,6 +424,24 @@
         return this.postJson('/memo', { memo });
       }
       const decision = DM.interpretMemoOffline(memo, DM.AppState);
+      if (decision.status === 'ignored') {
+        const ignored = {
+          status: 'ignored',
+          provider: 'Ignored',
+          reason: decision.reason || DM.MEMO_IGNORE_REASON,
+          thought: decision.thought,
+          action_taken: decision.action_taken,
+          affected_branches: [],
+          sdg_delta: {},
+          trace: decision.trace || []
+        };
+        DM.AppState.lastMemoDecision = ignored;
+        this.broadcastLocalSnapshot();
+        if (this.onToast) this.onToast('Memo Ignored', ignored.reason, 'info');
+        if (this.onUpdate) this.onUpdate();
+        return ignored;
+      }
+
       const exec = decision.execution || { type: 'none' };
       if (exec.type === 'apply_route' && exec.shipmentId) {
         DM.AppState.applyOptimizedRoute(exec.shipmentId, { routePlan: exec.routePlan });
@@ -443,7 +461,8 @@
         DM.AppState.updatePolicies(exec.patch);
       }
       const clean = {
-        provider: decision.provider,
+        status: 'executed',
+        provider: decision.provider || 'Fallback (Rule-based)',
         thought: decision.thought,
         action_taken: decision.action_taken,
         affected_branches: decision.affected_branches || [],

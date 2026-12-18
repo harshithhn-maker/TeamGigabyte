@@ -600,11 +600,34 @@ test('CP4 policies, NETWORK_EDGES shortest-path optimizer, surplus auto-rebalanc
     assert.equal(rebRes.data.shipment.dest, topAlert.branchId);
   }
 
-  // 5. /memo endpoint returns structured JSON decision card and updates snapshot
+  // 5. /memo guardrail rejects empty, short, gibberish, and irrelevant memos without mutating state or audit_events
+  const beforeStateRes = await requestJson(baseUrl, 'GET', '/api/state');
+  const beforeShipCount = beforeStateRes.data.shipments.length;
+  const beforeAuditCount = (beforeStateRes.data.auditEvents || []).length;
+  const beforePriority = beforeStateRes.data.policies.priority;
+
+  for (const badMemo of ['', 'hi', 'asdfghjkl', 'tell me a joke about cats', 'how much does a pizza cost']) {
+    const badRes = await requestJson(baseUrl, 'POST', '/memo', { memo: badMemo });
+    assert.equal(badRes.status, 200);
+    assert.equal(badRes.data.status, 'ignored');
+    assert.equal(badRes.data.provider, 'Ignored');
+    assert.equal(
+      badRes.data.reason,
+      'Not an actionable supply chain memo. Try mentioning a shipment (DM-101), branch (Mysuru), supplier, or restock/reroute instruction.'
+    );
+  }
+  const afterIgnoredState = await requestJson(baseUrl, 'GET', '/api/state');
+  assert.equal(afterIgnoredState.data.shipments.length, beforeShipCount);
+  assert.equal((afterIgnoredState.data.auditEvents || []).length, beforeAuditCount);
+  assert.equal(afterIgnoredState.data.policies.priority, beforePriority);
+
+  // 5b. /memo endpoint returns structured JSON decision card with provider badge on valid memo
   const memoRes = await requestJson(baseUrl, 'POST', '/memo', {
     memo: 'Expedite DM-102 around delayed corridor and prioritize cost'
   });
   assert.equal(memoRes.status, 200);
+  assert.equal(memoRes.data.status, 'executed');
+  assert.equal(memoRes.data.provider, 'Fallback (Rule-based)');
   assert.ok(typeof memoRes.data.thought === 'string' && memoRes.data.thought.length > 5);
   assert.ok(typeof memoRes.data.action_taken === 'string' && memoRes.data.action_taken.length > 5);
   assert.ok(Array.isArray(memoRes.data.affected_branches));

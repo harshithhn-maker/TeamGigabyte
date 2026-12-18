@@ -1179,6 +1179,45 @@
     return candidates[0] || null;
   };
 
+  DM.MEMO_IGNORE_REASON =
+    'Not an actionable supply chain memo. Try mentioning a shipment (DM-101), branch (Mysuru), supplier, or restock/reroute instruction.';
+
+  DM.validateMemoInput = function validateMemoInput(memoText, state = {}) {
+    const memo = String(memoText || '').trim();
+    const lower = memo.toLowerCase();
+    if (!memo || memo.length < 5) {
+      return { valid: false, reason: DM.MEMO_IGNORE_REASON };
+    }
+    if (!/[a-zA-Z]{2,}/.test(memo)) {
+      return { valid: false, reason: DM.MEMO_IGNORE_REASON };
+    }
+    // Reject obvious repeated-character spam like "aaaaaa" or "xxxxxx"
+    if (/(.)\1{4,}/.test(lower.replace(/\s+/g, ''))) {
+      return { valid: false, reason: DM.MEMO_IGNORE_REASON };
+    }
+
+    const nodes = state.nodes || DM.NETWORK_NODES;
+    const suppliers = Array.isArray(state.suppliers) ? state.suppliers : [];
+    const hasShipmentId = /\bDM-\d+\b/i.test(memo);
+    const branchAliases = ['central', 'bengaluru', 'bangalore', 'blr-wh', 'mysuru', 'mysore', 'hubballi', 'hubli', 'mangaluru', 'mangalore', 'kalaburagi', 'gulbarga'];
+    const hasBranch =
+      branchAliases.some((alias) => new RegExp(`\\b${alias}\\b`, 'i').test(lower)) ||
+      Object.keys(nodes).some((b) => {
+        const firstWord = String(nodes[b].name || '').toLowerCase().split(/\s+/)[0];
+        return new RegExp(`\\b${b}\\b`, 'i').test(lower) || (firstWord.length >= 4 && new RegExp(`\\b${firstWord}\\b`, 'i').test(lower));
+      });
+    const hasSupplier =
+      /\b(dunder|deccan|malnad|kaveri|supplier|suppliers|carrier|carriers|vendor|vendors|haulers|logistics|fleet)\b/i.test(lower) ||
+      suppliers.some((s) => s.name && lower.includes(String(s.name).toLowerCase()));
+    const hasKeyword =
+      /\b(shipment|shipments|reroute|route|routes|routing|delay|delayed|delays|missing|anomaly|deliver|delivery|delivered|stock|restock|rebalance|shortage|inventory|runout|run-out|safety|buffer|carbon|co2|sdg|cost|budget|speed|urgent|emergency|fastest|expedite|policy|policies|priority|prioritize|corridor|pool|pooling|rail|truck|freight|van|air|warehouse|branch|branches|ream|reams|cargo|eta|dispatch|transfer)\b/i.test(lower);
+
+    if (!hasShipmentId && !hasBranch && !hasSupplier && !hasKeyword) {
+      return { valid: false, reason: DM.MEMO_IGNORE_REASON };
+    }
+    return { valid: true, reason: null, hasShipmentId, hasBranch, hasSupplier, hasKeyword };
+  };
+
   DM.interpretMemoOffline = function interpretMemoOffline(memoText, state = {}) {
     const memo = String(memoText || '').trim();
     const lower = memo.toLowerCase();
@@ -1189,11 +1228,28 @@
     const suppliers = Array.isArray(state.suppliers) ? state.suppliers : [];
     const trace = [`Parsed memo: "${memo || '(empty check)'}"`, `Policy priority=${policies.priority}, maxBudget=₹${policies.maxBudgetPerTransfer}, carbonCap=${policies.carbonCapKg}kg`];
 
+    const validation = DM.validateMemoInput(memo, state);
+    if (!validation.valid) {
+      trace.push('Rejected by supply-chain relevance guardrail.');
+      return {
+        status: 'ignored',
+        provider: 'Ignored',
+        reason: validation.reason,
+        thought: 'Input did not match a recognized supply-chain entity or operational instruction.',
+        action_taken: 'None (ignored — no state changed).',
+        affected_branches: [],
+        sdg_delta: {},
+        execution: { type: 'none' },
+        trace
+      };
+    }
+
     // Detect explicit priority change in memo
-    if (/(fastest|urgent|emergency|speed)/i.test(lower) && /policy|mode|priorit/i.test(lower)) {
+    if (/(fastest|urgent|emergency|speed)/i.test(lower) && /\b(policy|mode|priorit\w*|route|shipment|deliver\w*|network|branch)\b/i.test(lower)) {
       trace.push('Detected policy override intent -> priority=speed');
       return {
-        provider: 'offline-replay',
+        status: 'executed',
+        provider: 'Fallback (Rule-based)',
         thought: `Operator memo requests urgent speed prioritization; switching policy priority from "${policies.priority}" to "speed" across NETWORK_EDGES optimization.`,
         action_taken: 'Updated operational policy priority to "speed" and recomputed restock/route plans.',
         affected_branches: Object.keys(nodes),
@@ -1202,15 +1258,29 @@
         trace
       };
     }
-    if (/(cheapest|budget|cost)/i.test(lower) && /policy|cap|priorit/i.test(lower)) {
+    if (/(cheapest|budget|cost)/i.test(lower) && /\b(policy|cap|priorit\w*|route|shipment|transport|transfer|reduce|optimi[sz]e)\b/i.test(lower)) {
       trace.push('Detected cost optimization intent -> priority=cost');
       return {
-        provider: 'offline-replay',
+        status: 'executed',
+        provider: 'Fallback (Rule-based)',
         thought: 'Operator memo prioritizes transport cost reduction under budget cap.',
         action_taken: 'Updated operational policy priority to "cost" and refreshed optimal paths.',
         affected_branches: Object.keys(nodes),
         sdg_delta: { sdg9: 'SLA preserved', sdg12: '0 reams', sdg13: '+4 kg CO₂' },
         execution: { type: 'policy', patch: { priority: 'cost' } },
+        trace
+      };
+    }
+    if (/(carbon|co2|green|rail)/i.test(lower) && /\b(policy|cap|priorit\w*|route|shipment|mode|save|reduce|switch|optimi[sz]e)\b/i.test(lower)) {
+      trace.push('Detected carbon optimization intent -> priority=carbon');
+      return {
+        status: 'executed',
+        provider: 'Fallback (Rule-based)',
+        thought: 'Operator memo prioritizes carbon minimization under SDG 13 targets.',
+        action_taken: 'Updated operational policy priority to "carbon" and prioritized rail/pooled routes.',
+        affected_branches: Object.keys(nodes),
+        sdg_delta: { sdg9: 'SLA preserved', sdg12: '0 reams', sdg13: '-12 kg CO₂' },
+        execution: { type: 'policy', patch: { priority: 'carbon' } },
         trace
       };
     }
@@ -1224,7 +1294,8 @@
         if (routePlan) {
           trace.push(`Computed optimal NETWORK_EDGES path for ${target.id}: ${routePlan.pathLabels.join(' -> ')}`);
           return {
-            provider: 'offline-replay',
+            status: 'executed',
+            provider: 'Fallback (Rule-based)',
             thought: `Targeted shipment ${target.id} (${target.status}) has a clearer multi-modal path ${routePlan.pathLabels.join(' → ')} via ${routePlan.modeLabel} saving ${routePlan.deltaCo2Kg} kg CO₂.`,
             action_taken: `Applied optimized route ${routePlan.pathLabels.join(' → ')} on ${target.id} (${routePlan.modeLabel}).`,
             affected_branches: routePlan.path,
@@ -1238,6 +1309,19 @@
           };
         }
       }
+      if (target) {
+        trace.push(`Shipment ${target.id} is already Delivered.`);
+        return {
+          status: 'executed',
+          provider: 'Fallback (Rule-based)',
+          thought: `Shipment ${target.id} is already marked Delivered at ${nodes[target.dest]?.name || target.dest}.`,
+          action_taken: `Verified ${target.id} delivery completion; no reroute required.`,
+          affected_branches: [target.dest],
+          sdg_delta: { sdg9: '0% change', sdg12: '0 reams', sdg13: '0 kg CO₂' },
+          execution: { type: 'none' },
+          trace
+        };
+      }
     }
 
     // Check named destination branch needing restock/rebalance or reroute
@@ -1246,7 +1330,11 @@
       (b) => lower.includes(b.toLowerCase()) || lower.includes(String(nodes[b].name || '').toLowerCase().split(' ')[0])
     );
 
-    if (/(restock|rebalance|low stock|shortage|supply|send|dispatch)/i.test(lower) || alerts.length > 0) {
+    const hasRestockIntent =
+      /\b(restock|rebalance|low stock|shortage|inventory|runout|run-out)\b/i.test(lower) ||
+      (/\b(supply|send|dispatch|transfer)\b/i.test(lower) && (Boolean(mentionedBranch) || /\b(stock|reams|branch|warehouse|alert)\b/i.test(lower)));
+
+    if (hasRestockIntent) {
       const chosenAlert =
         (mentionedBranch ? alerts.find((a) => a.branchId === mentionedBranch) : null) ||
         alerts[0];
@@ -1254,7 +1342,8 @@
         const plan = chosenAlert.rebalancePlan;
         trace.push(`Selected surplus origin ${plan.originName} (surplus=${plan.surplusReams}) -> ${chosenAlert.branchName}`);
         return {
-          provider: 'offline-replay',
+          status: 'executed',
+          provider: 'Fallback (Rule-based)',
           thought: `${chosenAlert.branchName} faces run-out on ${chosenAlert.product} (${chosenAlert.daysUntilRunout ?? 0}d left). ${plan.originName} holds ${plan.surplusReams} reams above its own safety buffer.`,
           action_taken: `Dispatched ${chosenAlert.qtyRecommended} ${chosenAlert.product} from ${plan.originName} to ${chosenAlert.branchName} via ${plan.route.pathLabels.join(' → ')} (${plan.route.modeLabel}).`,
           affected_branches: [plan.originId, chosenAlert.branchId],
@@ -1279,43 +1368,74 @@
       }
     }
 
-    // Check delayed / missing / Critical Risk supplier reroute
-    const troubled = shipments.find(
-      (s) =>
-        s.status === 'Missing Anomaly' ||
-        s.status === 'Delayed' ||
-        (mentionedBranch && s.dest === mentionedBranch && s.status !== 'Delivered')
-    );
-    if (troubled) {
-      const routePlan = DM.optimizeRoute(troubled.origin, troubled.dest, troubled.qty, state, policies, troubled);
-      if (routePlan) {
-        trace.push(`Rerouting troubled shipment ${troubled.id} (${troubled.status}) via ${routePlan.pathLabels.join(' -> ')}`);
+    const mentionedSupplier = suppliers.find((s) => s.name && lower.includes(String(s.name).toLowerCase())) ||
+      suppliers.find((s) => /\b(dunder|deccan|malnad|kaveri)\b/i.test(lower) && s.name.toLowerCase().includes(lower.match(/\b(dunder|deccan|malnad|kaveri)\b/i)[1].toLowerCase()));
+
+    const hasRerouteOrDelayIntent =
+      /\b(reroute|route|delay|delayed|missing|anomaly|corridor|expedite)\b/i.test(lower) ||
+      Boolean(mentionedSupplier) ||
+      Boolean(mentionedBranch);
+
+    // Check delayed / missing / Critical Risk supplier reroute ONLY when memo expresses relevant intent/entity
+    if (hasRerouteOrDelayIntent) {
+      const troubled = shipments.find(
+        (s) =>
+          s.status !== 'Delivered' &&
+          (
+            (mentionedSupplier && s.carrier === mentionedSupplier.name) ||
+            (mentionedBranch && s.dest === mentionedBranch) ||
+            (/\b(reroute|route|delay|delayed|missing|anomaly|corridor|expedite)\b/i.test(lower) && (s.status === 'Missing Anomaly' || s.status === 'Delayed'))
+          )
+      );
+      if (troubled) {
+        const routePlan = DM.optimizeRoute(troubled.origin, troubled.dest, troubled.qty, state, policies, troubled);
+        if (routePlan) {
+          trace.push(`Rerouting troubled shipment ${troubled.id} (${troubled.status}) via ${routePlan.pathLabels.join(' -> ')}`);
+          return {
+            status: 'executed',
+            provider: 'Fallback (Rule-based)',
+            thought: `Shipment ${troubled.id} (${troubled.carrier}, ${troubled.status}) degrades network resilience; ${routePlan.pathLabels.join(' → ')} via ${routePlan.modeLabel} bypasses corridor penalties.`,
+            action_taken: `Applied optimized alternate route ${routePlan.pathLabels.join(' → ')} to ${troubled.id}.`,
+            affected_branches: routePlan.path,
+            sdg_delta: {
+              sdg9: '+9% resilience recovery',
+              sdg12: '0 waste',
+              sdg13: `${routePlan.deltaCo2Kg >= 0 ? '+' : ''}${routePlan.deltaCo2Kg} kg CO₂`
+            },
+            execution: { type: 'apply_route', shipmentId: troubled.id, routePlan },
+            trace
+          };
+        }
+      }
+
+      if (mentionedSupplier || mentionedBranch || /\b(supplier|stock|inventory|shipment|shipments|reroute|delay|missing|corridor|audit|status)\b/i.test(lower)) {
+        const critSup = mentionedSupplier || suppliers.find((s) => s.trustTier === 'Critical Risk');
+        trace.push('Assessed relevant memo; no route or shortfall mutation required.');
         return {
-          provider: 'offline-replay',
-          thought: `Shipment ${troubled.id} (${troubled.carrier}, ${troubled.status}) degrades network resilience; ${routePlan.pathLabels.join(' → ')} via ${routePlan.modeLabel} bypasses corridor penalties.`,
-          action_taken: `Applied optimized alternate route ${routePlan.pathLabels.join(' → ')} to ${troubled.id}.`,
-          affected_branches: routePlan.path,
-          sdg_delta: {
-            sdg9: '+9% resilience recovery',
-            sdg12: '0 waste',
-            sdg13: `${routePlan.deltaCo2Kg >= 0 ? '+' : ''}${routePlan.deltaCo2Kg} kg CO₂`
-          },
-          execution: { type: 'apply_route', shipmentId: troubled.id, routePlan },
+          status: 'executed',
+          provider: 'Fallback (Rule-based)',
+          thought: critSup
+            ? `Assessed ${critSup.name} (${critSup.trustTier}, ${critSup.reliabilityScore}/100): no unrouted disrupted shipments found.`
+            : 'All referenced corridors, branch buffers, and carrier tiers satisfy active policies.yaml thresholds.',
+          action_taken: 'Verified network compliance; no shipment mutation needed.',
+          affected_branches: mentionedBranch ? [mentionedBranch] : [],
+          sdg_delta: { sdg9: '0% change', sdg12: '0 reams', sdg13: '0 kg CO₂' },
+          execution: { type: 'none' },
           trace
         };
       }
     }
 
-    const critSup = suppliers.find((s) => s.trustTier === 'Critical Risk');
-    trace.push('No immediate route or shortfall mutation required.');
+    // Relevant keyword without matching actionable pattern (e.g., "how much does a pizza cost") -> ignore safely
+    trace.push('Memo did not match an actionable supply chain command.');
     return {
-      provider: 'offline-replay',
-      thought: critSup
-        ? `Assessed memo cleanly: ${critSup.name} remains on Critical Risk (${critSup.reliabilityScore}/100) with no unrouted active shipments left.`
-        : 'All active corridors, branch buffers, and carrier tiers satisfy active policies.yaml thresholds.',
-      action_taken: 'Verified network compliance; no shipment mutation needed.',
-      affected_branches: mentionedBranch ? [mentionedBranch] : [],
-      sdg_delta: { sdg9: '0% change', sdg12: '0 reams', sdg13: '0 kg CO₂' },
+      status: 'ignored',
+      provider: 'Ignored',
+      reason: DM.MEMO_IGNORE_REASON,
+      thought: 'Input lacked a specific shipment ID, branch, supplier, or operational policy instruction.',
+      action_taken: 'None (ignored — no state changed).',
+      affected_branches: [],
+      sdg_delta: {},
       execution: { type: 'none' },
       trace
     };

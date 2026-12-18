@@ -53,13 +53,11 @@
     e.preventDefault();
     const input = document.getElementById('cp4MemoInput');
     const memo = (input.value || '').trim();
-    if (!memo) {
-      UI.showToast('Enter Memo', 'Type an operational instruction for the CP4 agent.', 'info');
-      return;
-    }
     try {
-      await Telemetry.submitMemo(memo);
-      input.value = '';
+      const res = await Telemetry.submitMemo(memo);
+      if (!res || res.status !== 'ignored') {
+        input.value = '';
+      }
     } catch (err) {
       UI.showToast('Agent Error', err.message, 'missing');
     }

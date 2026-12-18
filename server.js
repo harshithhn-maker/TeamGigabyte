@@ -541,15 +541,30 @@ function createTelemetryServer(options = {}) {
       try {
         const body = await readJsonBody(req);
         const memo = String(body.memo || '').trim();
-        if (!memo) {
-          return sendJson(res, 400, { error: 'Please enter an operational memo for the agent.' });
+        const validation = DM.validateMemoInput(memo, AppState);
+
+        if (!validation.valid) {
+          const ignoredCard = {
+            status: 'ignored',
+            provider: 'Ignored',
+            reason: validation.reason,
+            thought: 'Input rejected by relevance guardrail before invoking AI.',
+            action_taken: 'None (ignored — no state changed).',
+            affected_branches: [],
+            sdg_delta: {},
+            trace: [`Ignored memo "${memo}": ${validation.reason}`]
+          };
+          AppState.lastMemoDecision = ignoredCard;
+          const toast = { title: 'Memo Ignored', message: validation.reason, type: 'info' };
+          const snapshot = AppState.getSnapshot();
+          return sendJson(res, 200, { ...ignoredCard, snapshot, toast });
         }
 
         let decision = null;
-        // 1. Optional Gemini primary -> Groq fallback -> Deterministic Offline Replay
+        // 1. Optional Gemini primary -> Groq fallback -> Deterministic Rule-Based Fallback
         const geminiKey = process.env.GEMINI_API_KEY;
         const groqKey = process.env.GROQ_API_KEY;
-        const summaryPrompt = `You are the Dunder Mifflin Supply Chain Agent. Policies: ${JSON.stringify(AppState.policies)}. Alerts: ${JSON.stringify((AppState.inventoryAlerts || []).slice(0, 4).map((a) => ({ branch: a.branchId, product: a.product, daysLeft: a.daysUntilRunout })))}. Shipments: ${JSON.stringify(AppState.shipments.slice(0, 8).map((s) => ({ id: s.id, origin: s.origin, dest: s.dest, status: s.status, carrier: s.carrier })))}. Memo: "${memo}". Return ONLY JSON with keys: thought, action_taken, affected_branches (array of branch ids), sdg_delta (object with sdg9, sdg12, sdg13).`;
+        const summaryPrompt = `You are the Dunder Mifflin Supply Chain Agent. Policies: ${JSON.stringify(AppState.policies)}. Alerts: ${JSON.stringify((AppState.inventoryAlerts || []).slice(0, 4).map((a) => ({ branch: a.branchId, product: a.product, daysLeft: a.daysUntilRunout })))}. Shipments: ${JSON.stringify(AppState.shipments.slice(0, 8).map((s) => ({ id: s.id, origin: s.origin, dest: s.dest, status: s.status, carrier: s.carrier })))}. Memo: "${memo}". CRITICAL RULE: If the memo is gibberish or unrelated to Dunder Mifflin shipments, inventory, suppliers, policies, or routes, return ONLY JSON {"status":"ignored","reason":"${DM.MEMO_IGNORE_REASON}","thought":"Memo is unrelated to supply chain operations.","action_taken":"None","affected_branches":[],"sdg_delta":{}} and take NO action. Otherwise return ONLY JSON with keys: status ("executed"), thought, action_taken, affected_branches (array of branch ids), sdg_delta (object with sdg9, sdg12, sdg13).`;
 
         if (geminiKey && typeof fetch === 'function') {
           try {
@@ -564,8 +579,28 @@ function createTelemetryServer(options = {}) {
               const m = text.match(/\{[\s\S]*\}/);
               if (m) {
                 const parsed = JSON.parse(m[0]);
-                const fallbackExec = DM.interpretMemoOffline(memo, AppState);
-                decision = { ...fallbackExec, ...parsed, provider: 'gemini-2.5-flash', execution: fallbackExec.execution };
+                if (parsed.status === 'ignored') {
+                  decision = {
+                    status: 'ignored',
+                    provider: 'Ignored',
+                    reason: parsed.reason || DM.MEMO_IGNORE_REASON,
+                    thought: parsed.thought || 'Gemini classified memo as unrelated to supply chain operations.',
+                    action_taken: 'None (ignored — no state changed).',
+                    affected_branches: [],
+                    sdg_delta: {},
+                    execution: { type: 'none' },
+                    trace: ['Gemini returned status=ignored; no mutation executed.']
+                  };
+                } else {
+                  const fallbackExec = DM.interpretMemoOffline(memo, AppState);
+                  decision = {
+                    ...fallbackExec,
+                    ...parsed,
+                    status: 'executed',
+                    provider: 'Gemini',
+                    execution: fallbackExec.status === 'ignored' ? { type: 'none' } : fallbackExec.execution
+                  };
+                }
               }
             }
           } catch {
@@ -590,17 +625,54 @@ function createTelemetryServer(options = {}) {
               const m = text.match(/\{[\s\S]*\}/);
               if (m) {
                 const parsed = JSON.parse(m[0]);
-                const fallbackExec = DM.interpretMemoOffline(memo, AppState);
-                decision = { ...fallbackExec, ...parsed, provider: 'groq-llama-3.3-70b', execution: fallbackExec.execution };
+                if (parsed.status === 'ignored') {
+                  decision = {
+                    status: 'ignored',
+                    provider: 'Ignored',
+                    reason: parsed.reason || DM.MEMO_IGNORE_REASON,
+                    thought: parsed.thought || 'Groq classified memo as unrelated to supply chain operations.',
+                    action_taken: 'None (ignored — no state changed).',
+                    affected_branches: [],
+                    sdg_delta: {},
+                    execution: { type: 'none' },
+                    trace: ['Groq returned status=ignored; no mutation executed.']
+                  };
+                } else {
+                  const fallbackExec = DM.interpretMemoOffline(memo, AppState);
+                  decision = {
+                    ...fallbackExec,
+                    ...parsed,
+                    status: 'executed',
+                    provider: 'Groq',
+                    execution: fallbackExec.status === 'ignored' ? { type: 'none' } : fallbackExec.execution
+                  };
+                }
               }
             }
           } catch {
-            // Fall through to deterministic offline replay
+            // Fall through to deterministic rule-based fallback
           }
         }
 
         if (!decision) {
           decision = DM.interpretMemoOffline(memo, AppState);
+        }
+
+        if (decision.status === 'ignored') {
+          const ignoredCard = {
+            status: 'ignored',
+            provider: 'Ignored',
+            reason: decision.reason || DM.MEMO_IGNORE_REASON,
+            thought: decision.thought || 'Memo did not match an actionable supply chain instruction.',
+            action_taken: 'None (ignored — no state changed).',
+            affected_branches: [],
+            sdg_delta: {},
+            trace: decision.trace || []
+          };
+          AppState.lastMemoDecision = ignoredCard;
+          const toast = { title: 'Memo Ignored', message: ignoredCard.reason, type: 'info' };
+          const snapshot = AppState.getSnapshot();
+          return sendJson(res, 200, { ...ignoredCard, snapshot, toast });
         }
 
         // Execute constraint-checked DB transaction atomically
@@ -627,7 +699,8 @@ function createTelemetryServer(options = {}) {
         }
 
         const cleanCard = {
-          provider: decision.provider,
+          status: 'executed',
+          provider: decision.provider || 'Fallback (Rule-based)',
           thought: decision.thought,
           action_taken: decision.action_taken,
           affected_branches: decision.affected_branches || [],
