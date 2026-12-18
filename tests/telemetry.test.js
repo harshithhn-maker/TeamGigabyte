@@ -425,7 +425,7 @@ test('SQLite SSE server supports shipments, restock usage, delivered lock, and S
   assert.equal(lockedRes.status, 400);
   assert.match(lockedRes.data.error, /Delivered orders cannot be updated again/);
 
-  // 7. Verify SSE stream and maxSseClients cap
+  // 7. Verify SSE stream, background simulation ticks (applySimulationEventsTx), and maxSseClients cap
   const streams = [];
   for (let i = 0; i < 4; i += 1) {
     await new Promise((resolve) => {
@@ -436,7 +436,7 @@ test('SQLite SSE server supports shipments, restock usage, delivered lock, and S
       req.on('error', () => {});
     });
   }
-  await new Promise((r) => setTimeout(r, 40));
+  await new Promise((r) => setTimeout(r, 220));
   const healthRes = await requestJson(baseUrl, 'GET', '/api/health');
   assert.equal(healthRes.status, 200);
   assert.ok(healthRes.data.clients <= 2);

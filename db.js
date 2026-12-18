@@ -785,15 +785,26 @@ function initDatabase(dbPath, seedConfig) {
       }));
   }
 
+  let txDepth = 0;
+
   function runTransaction(fn) {
-    db.exec('BEGIN IMMEDIATE');
+    const isOuter = txDepth === 0;
+    const spName = isOuter ? null : `dm_sp_${txDepth}`;
+    txDepth += 1;
+    db.exec(isOuter ? 'BEGIN IMMEDIATE' : `SAVEPOINT ${spName}`);
     try {
       const result = fn();
-      db.exec('COMMIT');
+      db.exec(isOuter ? 'COMMIT' : `RELEASE SAVEPOINT ${spName}`);
       return result;
     } catch (err) {
-      db.exec('ROLLBACK');
+      try {
+        db.exec(isOuter ? 'ROLLBACK' : `ROLLBACK TO SAVEPOINT ${spName}; RELEASE SAVEPOINT ${spName}`);
+      } catch {
+        // Ignore cleanup errors if transaction already rolled back
+      }
       throw err;
+    } finally {
+      txDepth -= 1;
     }
   }
 
@@ -1250,42 +1261,44 @@ function initDatabase(dbPath, seedConfig) {
     return result;
   }
 
-  function saveAppState(appState) {
-    runTransaction(() => {
-      const updateShip = db.prepare(`
-        UPDATE shipments SET
-          status = ?, progress_pct = ?, eta = ?, current_city = ?, last_update = ?,
-          lat = ?, lng = ?, speed_kmh = ?, heading = ?, silent_drop = ?, last_heartbeat = ?, heartbeat_lost = ?
-        WHERE shipment_id = ?
-      `);
-      for (const s of appState.shipments) {
-        updateShip.run(
-          s.status,
-          Number(((s.progress || 0) * 100).toFixed(2)),
-          s.eta,
-          s.currentCity || '',
-          s.lastUpdate,
-          s.lat,
-          s.lng,
-          s.speedKmh || 0,
-          s.heading || 'N 0°',
-          s.silentDrop ? 1 : 0,
-          s.lastHeartbeat || Date.now(),
-          s.heartbeatLost ? 1 : 0,
-          s.id
-        );
-      }
+  function persistSnapshotRows(appState) {
+    const updateShip = db.prepare(`
+      UPDATE shipments SET
+        status = ?, progress_pct = ?, eta = ?, current_city = ?, last_update = ?,
+        lat = ?, lng = ?, speed_kmh = ?, heading = ?, silent_drop = ?, last_heartbeat = ?, heartbeat_lost = ?
+      WHERE shipment_id = ?
+    `);
+    for (const s of appState.shipments) {
+      updateShip.run(
+        s.status,
+        Number(((s.progress || 0) * 100).toFixed(2)),
+        s.eta,
+        s.currentCity || '',
+        s.lastUpdate,
+        s.lat,
+        s.lng,
+        s.speedKmh || 0,
+        s.heading || 'N 0°',
+        s.silentDrop ? 1 : 0,
+        s.lastHeartbeat || Date.now(),
+        s.heartbeatLost ? 1 : 0,
+        s.id
+      );
+    }
 
-      const upsertMeta = db.prepare('INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)');
-      upsertMeta.run('nextIdNum', String(appState.nextIdNum));
-      upsertMeta.run('unitsRebalanced', String(appState.unitsRebalanced));
-      upsertMeta.run('co2SavedKg', String(appState.co2SavedKg));
-    });
+    const upsertMeta = db.prepare('INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)');
+    upsertMeta.run('nextIdNum', String(appState.nextIdNum));
+    upsertMeta.run('unitsRebalanced', String(appState.unitsRebalanced));
+    upsertMeta.run('co2SavedKg', String(appState.co2SavedKg));
+  }
+
+  function saveAppState(appState) {
+    runTransaction(() => persistSnapshotRows(appState));
   }
 
   function applySimulationEventsTx(appState, events) {
     runTransaction(() => {
-      saveAppState(appState);
+      persistSnapshotRows(appState);
       for (const ev of events) {
         const s = appState.shipments.find((item) => item.id === ev.id);
         if (!s) continue;
