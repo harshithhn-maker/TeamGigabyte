@@ -584,7 +584,8 @@
     },
 
     restockBranchFilter: 'All',
-    restockActionOnly: false,
+    restockActionOnly: true,
+    restockSearchQuery: '',
 
     syncRestockForms(source = 'restock', populateInputs = false) {
       const rBranch = document.getElementById('restockBranch');
@@ -633,17 +634,32 @@
 
       const { restockItems, nodes } = DM.AppState;
       const allItems = Array.isArray(restockItems) ? [...restockItems] : [];
+      const query = String(this.restockSearchQuery || '').trim().toLowerCase();
 
-      let items = allItems.filter((r) => {
+      const branchFiltered = allItems.filter((r) => {
         if (this.restockBranchFilter !== 'All' && r.branchId !== this.restockBranchFilter) {
           return false;
         }
-        if (this.restockActionOnly) {
-          const needsAction = Boolean(r.speedUpShipmentId) || Number(r.suggestedOrderQty || 0) > 0;
-          if (!needsAction) return false;
+        if (query) {
+          const branchLabel = String(nodes[r.branchId]?.name || r.branchId).toLowerCase();
+          const prodLabel = String(r.product || '').toLowerCase();
+          const typeLabel = String(r.productType || '').toLowerCase();
+          if (!prodLabel.includes(query) && !typeLabel.includes(query) && !branchLabel.includes(query)) {
+            return false;
+          }
         }
         return true;
       });
+
+      const actionCount = branchFiltered.filter(
+        (r) => Boolean(r.speedUpShipmentId) || Number(r.suggestedOrderQty || 0) > 0
+      ).length;
+
+      let items = this.restockActionOnly
+        ? branchFiltered.filter(
+            (r) => Boolean(r.speedUpShipmentId) || Number(r.suggestedOrderQty || 0) > 0
+          )
+        : branchFiltered;
 
       items.sort((a, b) => {
         const da = a.daysUntilRunout === null || a.daysUntilRunout === undefined ? Number.POSITIVE_INFINITY : Number(a.daysUntilRunout);
@@ -653,11 +669,20 @@
       });
 
       const actionBtnEl = document.getElementById('restockActionOnlyBtn');
+      const showAllBtnEl = document.getElementById('restockShowAllBtn');
       if (actionBtnEl) {
+        actionBtnEl.textContent = `Action Needed Only (${actionCount})`;
         actionBtnEl.setAttribute('aria-pressed', this.restockActionOnly ? 'true' : 'false');
         actionBtnEl.className = this.restockActionOnly
-          ? 'px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-500/50 text-amber-200 text-xs font-semibold transition'
-          : 'px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition';
+          ? 'px-2.5 py-1 rounded-md bg-amber-500/20 border border-amber-500/50 text-amber-200 text-xs font-semibold transition'
+          : 'px-2.5 py-1 rounded-md text-slate-300 hover:text-white border border-transparent text-xs font-semibold transition';
+      }
+      if (showAllBtnEl) {
+        showAllBtnEl.textContent = `Show All (${branchFiltered.length})`;
+        showAllBtnEl.setAttribute('aria-pressed', !this.restockActionOnly ? 'true' : 'false');
+        showAllBtnEl.className = !this.restockActionOnly
+          ? 'px-2.5 py-1 rounded-md bg-blue-600 border border-blue-500 text-white text-xs font-semibold transition'
+          : 'px-2.5 py-1 rounded-md text-slate-300 hover:text-white border border-transparent text-xs font-semibold transition';
       }
 
       tbody.innerHTML = items.length
@@ -690,26 +715,30 @@
 
               return `
                 <tr class="hover:bg-slate-700/30 transition">
-                  <td class="py-2.5 px-3 text-slate-200 whitespace-nowrap">${branchName}</td>
-                  <td class="py-2.5 px-3 text-white font-medium whitespace-nowrap">
+                  <td class="py-2 px-3 text-slate-200 whitespace-nowrap">${branchName}</td>
+                  <td class="py-2 px-3 text-white font-medium whitespace-nowrap">
                     <div>${r.product}</div>
                     <div class="text-[10px] text-slate-400">${r.productType}</div>
                   </td>
-                  <td class="py-2.5 px-3 font-mono tabular-nums text-white font-semibold">${r.stockOnHand}</td>
-                  <td class="py-2.5 px-3 font-mono tabular-nums text-slate-300">${r.avgDailyUsage}/day</td>
-                  <td class="py-2.5 px-3 font-mono tabular-nums text-blue-400 font-semibold">${r.incomingQty}</td>
-                  <td class="py-2.5 px-3 font-mono tabular-nums text-slate-400">${r.deliveryDays}d / ${r.safetyDays}d</td>
-                  <td class="py-2.5 px-3 font-mono tabular-nums whitespace-nowrap ${daysLeftClass}">${daysLeftDisplay}</td>
-                  <td class="py-2.5 px-3 font-mono tabular-nums ${r.daysUntilRunout !== null && r.daysUntilRunout <= r.deliveryDays ? 'text-red-400 font-semibold' : 'text-slate-300'}">${r.runOutDate}</td>
-                  <td class="py-2.5 px-3 whitespace-nowrap">
+                  <td class="py-2 px-3 font-mono tabular-nums text-white font-semibold">${r.stockOnHand}</td>
+                  <td class="py-2 px-3 font-mono tabular-nums text-slate-300">${r.avgDailyUsage}/day</td>
+                  <td class="py-2 px-3 font-mono tabular-nums text-blue-400 font-semibold">${r.incomingQty}</td>
+                  <td class="py-2 px-3 font-mono tabular-nums text-slate-400">${r.deliveryDays}d / ${r.safetyDays}d</td>
+                  <td class="py-2 px-3 font-mono tabular-nums whitespace-nowrap ${daysLeftClass}">${daysLeftDisplay}</td>
+                  <td class="py-2 px-3 font-mono tabular-nums ${r.daysUntilRunout !== null && r.daysUntilRunout <= r.deliveryDays ? 'text-red-400 font-semibold' : 'text-slate-300'}">${r.runOutDate}</td>
+                  <td class="py-2 px-3 whitespace-nowrap">
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold border ${recClass}">${r.recommendation}</span>
                   </td>
-                  <td class="py-2.5 px-3 text-right whitespace-nowrap">${actionBtn}</td>
+                  <td class="py-2 px-3 text-right whitespace-nowrap">${actionBtn}</td>
                 </tr>
               `;
             })
             .join('')
-        : '<tr><td colspan="10" class="py-6 text-center text-slate-400">No items match the selected filter.</td></tr>';
+        : `<tr><td colspan="10" class="py-5 text-center text-slate-400">${
+            this.restockActionOnly
+              ? `No action-needed items right now — click "Show All (${branchFiltered.length})" to view healthy SKUs.`
+              : 'No items match the selected filter.'
+          }</td></tr>`;
 
       tbody.querySelectorAll('.expedite-btn').forEach((btn) => {
         btn.addEventListener('click', () => {

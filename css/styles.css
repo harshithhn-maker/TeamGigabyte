@@ -242,3 +242,22 @@ body {
   outline: 2px solid var(--cc-blue);
   outline-offset: 2px;
 }
+
+/* Compact Scrollable Restock & Usage Planner Table */
+.restock-table-scroll {
+  max-height: 360px;
+  overflow-y: auto;
+  overflow-x: auto;
+}
+
+.restock-table-scroll thead th {
+  position: sticky;
+  top: 0;
+  background: #1e293b;
+  z-index: 2;
+  box-shadow: inset 0 -1px 0 #334155;
+}
+
+.restock-table-scroll tbody td {
+  padding: 8px 12px;
+}

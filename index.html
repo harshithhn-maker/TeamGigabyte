@@ -376,23 +376,29 @@
           <p class="text-[11px] text-slate-400">Sorted by earliest run-out date. Track stock on hand, daily burn rate, and action alerts.</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
+          <input id="restockSearchInput" type="search" placeholder="Search SKU..." class="w-36 sm:w-44 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500" />
           <select id="restockBranchFilter" class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-blue-500">
             <option value="All">All Branches</option>
+            <option value="central">Bengaluru WH</option>
             <option value="mysuru">Mysuru</option>
-            <option value="mangaluru">Mangaluru</option>
             <option value="hubballi">Hubballi</option>
+            <option value="mangaluru">Mangaluru</option>
             <option value="kalaburagi">Kalaburagi</option>
-            <option value="central">Central WH (Bengaluru)</option>
           </select>
-          <button id="restockActionOnlyBtn" type="button" aria-pressed="false" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition">
-            Action Needed Only
-          </button>
+          <div class="inline-flex items-center rounded-lg bg-slate-900 border border-slate-700 p-0.5">
+            <button id="restockActionOnlyBtn" type="button" aria-pressed="true" class="px-2.5 py-1 rounded-md bg-amber-500/20 border border-amber-500/50 text-amber-200 text-xs font-semibold transition">
+              Action Needed Only
+            </button>
+            <button id="restockShowAllBtn" type="button" aria-pressed="false" class="px-2.5 py-1 rounded-md text-slate-300 hover:text-white text-xs font-semibold transition">
+              Show All (0)
+            </button>
+          </div>
           <span class="text-[10px] font-mono px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300">SQLite · shipments.db</span>
         </div>
       </div>
 
-      <!-- Restock Table -->
-      <div class="overflow-x-auto border border-slate-700 rounded-lg">
+      <!-- Restock Table (Compact Scrollable + Sticky Header) -->
+      <div class="restock-table-scroll border border-slate-700 rounded-lg">
         <table class="w-full text-left border-collapse">
           <thead>
             <tr class="bg-slate-900/90 border-b border-slate-700 text-[10px] font-semibold uppercase tracking-wider text-slate-400">

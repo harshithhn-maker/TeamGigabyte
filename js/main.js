@@ -121,12 +121,20 @@
   });
 
   // Synchronized Restock & Usage Planner Controls
+  document.getElementById('restockSearchInput').addEventListener('input', (e) => {
+    UI.restockSearchQuery = e.target.value || '';
+    UI.renderRestock();
+  });
   document.getElementById('restockBranchFilter').addEventListener('change', (e) => {
     UI.restockBranchFilter = e.target.value || 'All';
     UI.renderRestock();
   });
   document.getElementById('restockActionOnlyBtn').addEventListener('click', () => {
-    UI.restockActionOnly = !UI.restockActionOnly;
+    UI.restockActionOnly = true;
+    UI.renderRestock();
+  });
+  document.getElementById('restockShowAllBtn').addEventListener('click', () => {
+    UI.restockActionOnly = false;
     UI.renderRestock();
   });
   document.getElementById('restockBranch').addEventListener('change', () => UI.syncRestockForms('restock', true));
