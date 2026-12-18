@@ -767,7 +767,7 @@
       let deliveredOnTime = 0;
       let delayedCount = 0;
       let missingAnomalyCount = 0;
-      let reroutedCount = 0;
+      let activeCount = 0;
       let totalDelayHrs = 0;
 
       for (const s of rows) {
@@ -781,31 +781,42 @@
           totalDelayHrs += DM.parseShipmentDelayHours(s) || 1.0;
         } else if (s.status === 'Delivered') {
           deliveredOnTime += 1;
-        } else if (s.status === 'Rerouted') {
-          reroutedCount += 1;
+        } else {
+          // Active in-transit / dispatched / out-for-delivery / rerouted shipments
+          activeCount += 1;
         }
       }
 
+      const completedShipments = deliveredOnTime + delayedCount + missingAnomalyCount;
       const onTimeRatePct =
-        totalShipments > 0
-          ? Number(((deliveredOnTime / totalShipments) * 100).toFixed(1))
-          : 100;
+        completedShipments > 0
+          ? Number(((deliveredOnTime / completedShipments) * 100).toFixed(1))
+          : null;
       const avgDelayHrs =
-        totalShipments > 0 ? Number((totalDelayHrs / totalShipments).toFixed(2)) : 0;
+        delayedCount > 0
+          ? Number((totalDelayHrs / Math.max(1, completedShipments)).toFixed(2))
+          : 0;
 
-      let reliabilityScore = 100;
+      let reliabilityScore = 60; // Neutral Watchlist baseline when carrier has zero shipments
       if (totalShipments > 0) {
-        const delayRatio = delayedCount / totalShipments;
-        const missingRatio = missingAnomalyCount / totalShipments;
-        const raw =
-          100 -
-          delayRatio * 30 -
-          delayedCount * 5 -
-          missingRatio * 65 -
-          missingAnomalyCount * 15 +
-          (reroutedCount > 0 ? Math.min(4, reroutedCount * 2) : 0) +
-          (deliveredOnTime > 0 ? Math.min(5, deliveredOnTime * 2) : 0);
-        reliabilityScore = Math.max(0, Math.min(100, Math.round(raw)));
+        const delayPenalty = Math.min(20, avgDelayHrs * 2 + delayedCount * 6);
+        const missingPenalty = missingAnomalyCount * 30;
+        if (completedShipments > 0) {
+          const onTimeRatio = deliveredOnTime / completedShipments;
+          const base = onTimeRatio * 70;
+          const trackBonus = Math.min(
+            30,
+            deliveredOnTime * 15 + Math.min(10, activeCount * 5)
+          );
+          reliabilityScore = Math.max(
+            0,
+            Math.min(100, Math.round(base + trackBonus - delayPenalty - missingPenalty))
+          );
+        } else {
+          // Active-only carrier with no completed deliveries yet: neutral 50 + active track bonus (capped < 85)
+          const activeBonus = Math.min(24, 10 + activeCount * 6);
+          reliabilityScore = Math.max(0, Math.min(84, Math.round(50 + activeBonus)));
+        }
       }
 
       const trustTier =
@@ -819,9 +830,11 @@
         supplierId: entry.supplierId,
         name: entry.name,
         totalShipments,
+        completedShipments,
         deliveredOnTime,
         delayedCount,
         missingAnomalyCount,
+        activeCount,
         onTimeRatePct,
         avgDelayHrs,
         reliabilityScore,
@@ -829,8 +842,31 @@
       });
     }
 
-    list.sort((a, b) => b.reliabilityScore - a.reliabilityScore || a.name.localeCompare(b.name));
+    list.sort(
+      (a, b) =>
+        b.reliabilityScore - a.reliabilityScore ||
+        b.deliveredOnTime - a.deliveredOnTime ||
+        a.name.localeCompare(b.name)
+    );
     return list;
+  };
+
+  DM.pickRecommendedBackupVendor = function pickRecommendedBackupVendor(suppliers = []) {
+    const list = Array.isArray(suppliers) ? suppliers : [];
+    const nonCritical = list.filter((s) => s.trustTier !== 'Critical Risk');
+    const pool = nonCritical.length > 0 ? nonCritical : list;
+    if (!pool.length) return null;
+    return [...pool].sort((a, b) => {
+      const aHasHistory = Number(a.deliveredOnTime || 0) > 0 ? 1 : 0;
+      const bHasHistory = Number(b.deliveredOnTime || 0) > 0 ? 1 : 0;
+      if (bHasHistory !== aHasHistory) return bHasHistory - aHasHistory;
+      if (b.reliabilityScore !== a.reliabilityScore) return b.reliabilityScore - a.reliabilityScore;
+      const compDiff = Number(b.completedShipments || b.deliveredOnTime || 0) - Number(a.completedShipments || a.deliveredOnTime || 0);
+      if (compDiff !== 0) return compDiff;
+      const rateDiff = Number(b.onTimeRatePct ?? -1) - Number(a.onTimeRatePct ?? -1);
+      if (rateDiff !== 0) return rateDiff;
+      return String(a.name).localeCompare(String(b.name));
+    })[0];
   };
 
   DM.DEFAULT_POLICIES = {

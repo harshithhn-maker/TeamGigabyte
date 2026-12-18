@@ -818,19 +818,31 @@
         if (typeof va === 'string' && typeof vb === 'string') {
           return va.localeCompare(vb) * dirMult;
         }
-        const diff = Number(va || 0) - Number(vb || 0);
+        const na = va === null || va === undefined ? -1 : Number(va);
+        const nb = vb === null || vb === undefined ? -1 : Number(vb);
+        const diff = na - nb;
         if (diff !== 0) return diff * dirMult;
         return String(a.name).localeCompare(String(b.name));
       });
 
       const criticalList = rawList.filter((s) => s.trustTier === 'Critical Risk');
-      const rankedTrusted = [...rawList]
-        .filter((s) => s.trustTier !== 'Critical Risk')
-        .sort((a, b) => b.reliabilityScore - a.reliabilityScore || b.onTimeRatePct - a.onTimeRatePct);
-      const bestBackup = rankedTrusted[0] || null;
+      const bestBackup = typeof DM.pickRecommendedBackupVendor === 'function'
+        ? DM.pickRecommendedBackupVendor(rawList)
+        : null;
+      const formatOnTimeSummary = (sup) => {
+        if (sup.onTimeRatePct === null || sup.onTimeRatePct === undefined) {
+          return 'In Transit (0 completed)';
+        }
+        const denom = sup.completedShipments || sup.totalShipments;
+        return `${sup.onTimeRatePct}% on-time (${sup.deliveredOnTime}/${denom})`;
+      };
 
       if (criticalList.length > 0 && bestBackup) {
-        const worst = criticalList[0];
+        const worst = [...criticalList].sort(
+          (a, b) =>
+            a.reliabilityScore - b.reliabilityScore ||
+            b.missingAnomalyCount - a.missingAnomalyCount
+        )[0];
         const affected = (DM.AppState.shipments || []).find(
           (sh) => sh.carrier === worst.name && sh.status !== 'Delivered'
         );
@@ -843,7 +855,7 @@
             <div class="text-[10px] font-bold uppercase tracking-wider text-red-300">Recommended Backup Vendor Alert</div>
             <div class="text-slate-200 mt-0.5">
               <strong class="text-red-300">${worst.name}</strong> dropped to <span class="font-mono font-bold text-red-400">${worst.reliabilityScore}/100 (Critical Risk)</span>.
-              Recommended Backup Vendor: <strong class="text-green-400">${bestBackup.name}</strong> (<span class="font-mono text-green-300">${bestBackup.reliabilityScore}/100 · ${bestBackup.trustTier}</span>).
+              Recommended Backup Vendor: <strong class="text-green-400">${bestBackup.name}</strong> (<span class="font-mono text-green-300">${bestBackup.reliabilityScore}/100 · ${bestBackup.trustTier} · ${formatOnTimeSummary(bestBackup)} · ${bestBackup.avgDelayHrs}h avg delay</span>).
             </div>
           </div>
           ${rerouteBtn}
@@ -862,7 +874,7 @@
           <div>
             <div class="text-[10px] font-bold uppercase tracking-wider text-green-300">Recommended Backup Vendor Status</div>
             <div class="text-slate-200 mt-0.5">
-              No Critical Risk carriers detected. Top standby carrier: <strong class="text-green-400">${bestBackup.name}</strong> (<span class="font-mono text-green-300">${bestBackup.reliabilityScore}/100 · ${bestBackup.trustTier}</span>).
+              No Critical Risk carriers detected. Top standby carrier: <strong class="text-green-400">${bestBackup.name}</strong> (<span class="font-mono text-green-300">${bestBackup.reliabilityScore}/100 · ${bestBackup.trustTier} · ${formatOnTimeSummary(bestBackup)} · ${bestBackup.avgDelayHrs}h avg delay</span>).
             </div>
           </div>
         `;
@@ -883,11 +895,24 @@
                   : sup.reliabilityScore >= 60
                     ? '#f59e0b'
                     : '#ef4444';
+              let onTimeHtml = '';
+              if (sup.onTimeRatePct === null || sup.onTimeRatePct === undefined) {
+                onTimeHtml = `<span class="text-slate-400 font-medium">In Transit</span> <span class="text-[10px] text-slate-500">(${sup.totalShipments} active)</span>`;
+              } else {
+                const denom = sup.completedShipments || sup.totalShipments;
+                const onTimeCls =
+                  sup.onTimeRatePct >= 85
+                    ? 'text-green-400 font-semibold'
+                    : sup.onTimeRatePct >= 60
+                      ? 'text-amber-300 font-semibold'
+                      : 'text-red-400 font-semibold';
+                onTimeHtml = `<span class="${onTimeCls}">${sup.onTimeRatePct}%</span> <span class="text-[10px] text-slate-400">(${sup.deliveredOnTime}/${denom})</span>`;
+              }
               return `
                 <tr class="hover:bg-slate-700/30 transition">
                   <td class="py-2.5 px-3 font-semibold text-white whitespace-nowrap">${sup.name}</td>
                   <td class="py-2.5 px-3 font-mono tabular-nums text-slate-200">${sup.totalShipments}</td>
-                  <td class="py-2.5 px-3 font-mono tabular-nums text-slate-200">${sup.onTimeRatePct}% <span class="text-[10px] text-slate-400">(${sup.deliveredOnTime}/${sup.totalShipments})</span></td>
+                  <td class="py-2.5 px-3 font-mono tabular-nums">${onTimeHtml}</td>
                   <td class="py-2.5 px-3 font-mono tabular-nums ${sup.avgDelayHrs > 0 ? 'text-amber-300 font-semibold' : 'text-slate-300'}">${sup.avgDelayHrs} hrs</td>
                   <td class="py-2.5 px-3 font-mono tabular-nums ${sup.missingAnomalyCount > 0 ? 'text-red-400 font-bold' : 'text-slate-300'}">${sup.missingAnomalyCount}</td>
                   <td class="py-2.5 px-3 min-w-[160px]">

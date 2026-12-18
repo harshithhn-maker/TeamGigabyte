@@ -195,7 +195,7 @@ function createTelemetryServer(options = {}) {
     if (req.method === 'GET' && urlPath === '/api/suppliers') {
       const suppliers = Array.isArray(AppState.suppliers) ? AppState.suppliers : [];
       const critical = suppliers.filter((s) => s.trustTier === 'Critical Risk');
-      const bestAlt = suppliers.find((s) => s.trustTier !== 'Critical Risk') || suppliers[0] || null;
+      const bestAlt = DM.pickRecommendedBackupVendor(suppliers);
       return sendJson(res, 200, {
         suppliers,
         criticalCount: critical.length,

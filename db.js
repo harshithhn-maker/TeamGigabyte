@@ -683,7 +683,7 @@ function initDatabase(dbPath, seedConfig) {
         sup.deliveredOnTime,
         sup.delayedCount,
         sup.missingAnomalyCount,
-        sup.onTimeRatePct,
+        sup.onTimeRatePct === null || sup.onTimeRatePct === undefined ? -1 : sup.onTimeRatePct,
         sup.avgDelayHrs,
         sup.reliabilityScore,
         sup.trustTier,
@@ -983,19 +983,24 @@ function initDatabase(dbPath, seedConfig) {
     appState.suppliers = db
       .prepare('SELECT * FROM suppliers ORDER BY reliability_score DESC, name ASC')
       .all()
-      .map((sup) => ({
-        supplierId: sup.supplier_id,
-        name: sup.name,
-        totalShipments: sup.total_shipments,
-        deliveredOnTime: sup.delivered_on_time,
-        delayedCount: sup.delayed_count,
-        missingAnomalyCount: sup.missing_anomaly_count,
-        onTimeRatePct: sup.on_time_rate_pct,
-        avgDelayHrs: sup.avg_delay_hrs,
-        reliabilityScore: sup.reliability_score,
-        trustTier: sup.trust_tier,
-        updatedAt: sup.updated_at
-      }));
+      .map((sup) => {
+        const completedShipments = sup.delivered_on_time + sup.delayed_count + sup.missing_anomaly_count;
+        return {
+          supplierId: sup.supplier_id,
+          name: sup.name,
+          totalShipments: sup.total_shipments,
+          completedShipments,
+          deliveredOnTime: sup.delivered_on_time,
+          delayedCount: sup.delayed_count,
+          missingAnomalyCount: sup.missing_anomaly_count,
+          activeCount: Math.max(0, sup.total_shipments - completedShipments),
+          onTimeRatePct: sup.on_time_rate_pct < 0 ? null : sup.on_time_rate_pct,
+          avgDelayHrs: sup.avg_delay_hrs,
+          reliabilityScore: sup.reliability_score,
+          trustTier: sup.trust_tier,
+          updatedAt: sup.updated_at
+        };
+      });
 
     appState.inventoryAlerts = seedConfig.computeInventoryAlerts(appState, appState.policies);
   }

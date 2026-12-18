@@ -513,27 +513,26 @@ test('CP3 Supplier Scorecard tracks reliability tiers, upgrades pre-CP3 DBs, and
   const { port } = server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
 
-  // 1. Seed state contains all 4 suppliers across Trusted / Watchlist / Critical Risk
+  // 1. Seed state differentiates active-only vs delayed vs missing-anomaly carriers (never 100/100 for 0% completed)
   const supRes = await requestJson(baseUrl, 'GET', '/api/suppliers');
   assert.equal(supRes.status, 200);
   assert.ok(Array.isArray(supRes.data.suppliers) && supRes.data.suppliers.length >= 4);
   const malnad = supRes.data.suppliers.find((s) => s.name === 'Malnad Freight Co.');
   const deccan = supRes.data.suppliers.find((s) => s.name === 'Deccan Paper Haulers');
   const dunder = supRes.data.suppliers.find((s) => s.name === 'Dunder Fleet Express');
-  assert.equal(dunder.trustTier, 'Trusted');
-  assert.equal(deccan.trustTier, 'Watchlist');
+  const kaveri = supRes.data.suppliers.find((s) => s.name === 'Kaveri Logistics');
+  assert.equal(dunder.onTimeRatePct, null);
+  assert.equal(kaveri.onTimeRatePct, null);
+  assert.ok(dunder.reliabilityScore < 85 && dunder.trustTier === 'Watchlist');
+  assert.ok(kaveri.reliabilityScore < 85 && kaveri.trustTier === 'Watchlist');
+  assert.equal(deccan.onTimeRatePct, 0);
+  assert.equal(deccan.trustTier, 'Critical Risk');
+  assert.equal(malnad.onTimeRatePct, 50);
   assert.equal(malnad.trustTier, 'Critical Risk');
   assert.ok(supRes.data.backupRecommendation);
-  assert.equal(supRes.data.backupRecommendation.recommendedBackup.trustTier, 'Trusted');
+  assert.notEqual(supRes.data.backupRecommendation.recommendedBackup.trustTier, 'Critical Risk');
 
-  // 2. Marking Dunder Fleet Express DM-101 as Missing Anomaly drops its score synchronously
-  const missRes = await requestJson(baseUrl, 'POST', '/api/shipments/DM-101/action', { action: 'missing' });
-  assert.equal(missRes.status, 200);
-  const dunderAfterMiss = missRes.data.snapshot.suppliers.find((s) => s.name === 'Dunder Fleet Express');
-  assert.equal(dunderAfterMiss.missingAnomalyCount, 1);
-  assert.ok(dunderAfterMiss.reliabilityScore < 85);
-
-  // 3. Rerouting and Delivering DM-103 restores Malnad Freight Co. above Critical Risk & updates onTimeRatePct
+  // 2. Rerouting and Delivering DM-103 restores Malnad Freight Co. to Trusted (100% 2/2)
   const rerouteRes = await requestJson(baseUrl, 'POST', '/api/shipments/DM-103/action', { action: 'reroute' });
   assert.equal(rerouteRes.status, 200);
   const deliverRes = await requestJson(baseUrl, 'POST', '/api/shipments/DM-103/action', { action: 'deliver' });
@@ -541,7 +540,17 @@ test('CP3 Supplier Scorecard tracks reliability tiers, upgrades pre-CP3 DBs, and
   const malnadAfter = deliverRes.data.snapshot.suppliers.find((s) => s.name === 'Malnad Freight Co.');
   assert.equal(malnadAfter.deliveredOnTime, 2);
   assert.equal(malnadAfter.onTimeRatePct, 100);
+  assert.equal(malnadAfter.reliabilityScore, 100);
   assert.equal(malnadAfter.trustTier, 'Trusted');
+
+  // 3. Marking Dunder Fleet Express DM-101 as Missing Anomaly drops Dunder to Critical Risk and recommends Malnad (real history)
+  const missRes = await requestJson(baseUrl, 'POST', '/api/shipments/DM-101/action', { action: 'missing' });
+  assert.equal(missRes.status, 200);
+  const dunderAfterMiss = missRes.data.snapshot.suppliers.find((s) => s.name === 'Dunder Fleet Express');
+  assert.equal(dunderAfterMiss.missingAnomalyCount, 1);
+  assert.equal(dunderAfterMiss.trustTier, 'Critical Risk');
+  const supAfterMiss = await requestJson(baseUrl, 'GET', '/api/suppliers');
+  assert.equal(supAfterMiss.data.backupRecommendation.recommendedBackup.name, 'Malnad Freight Co.');
 });
 
 test('CP4 policies, NETWORK_EDGES shortest-path optimizer, surplus auto-rebalance, cooldowns, and /memo agent', async (t) => {
