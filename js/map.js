@@ -17,6 +17,8 @@
   let previewLayer = null;
   let drawerMap = null;
   let drawerLayer = null;
+  let svgZoomInitialized = false;
+  const svgViewBox = { x: 0, y: 0, w: 800, h: 380 };
 
   function openNodeInspector(nodeId) {
     const { nodes, shipments } = DM.AppState;
@@ -41,35 +43,149 @@
     document.getElementById('mapInspector').classList.remove('hidden');
   }
 
-  function openShipmentInspector(shipmentId) {
+  function openShipmentInspector(shipmentId, corridorMatches = null) {
     const { nodes, shipments } = DM.AppState;
     const s = shipments.find((item) => item.id === shipmentId);
     if (!s) return;
 
     const st = DM.STATUS_STYLES[s.status] || DM.STATUS_STYLES['In Transit'];
+    const pct = Math.round((s.progress || 0) * 100);
     const hbAgeSec = Math.max(0, Math.round((Date.now() - (s.lastHeartbeat || Date.now())) / 1000));
     const hbLabel = s.heartbeatLost ? `LOST (${hbAgeSec}s)` : `OK (${hbAgeSec}s ago)`;
+    const isDone = s.status === 'Delivered';
 
-    document.getElementById('inspectorType').textContent = 'Live GPS Telemetry';
+    const switcherHtml =
+      Array.isArray(corridorMatches) && corridorMatches.length > 1
+        ? `<div class="flex flex-wrap gap-1 pb-1.5 border-b border-slate-700/80 mb-1.5">
+            ${corridorMatches
+              .map(
+                (m) =>
+                  `<button data-switch-ship="${m.id}" class="inspector-switch-btn px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold border transition ${
+                    m.id === s.id
+                      ? 'bg-blue-600 border-blue-500 text-white'
+                      : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
+                  }">${m.id}</button>`
+              )
+              .join('')}
+          </div>`
+        : '';
+
+    const actionsHtml = !isDone
+      ? `<div class="grid grid-cols-3 gap-1.5 pt-1">
+          ${
+            s.status === 'Missing Anomaly'
+              ? `<button data-insp-action="ping" class="inspector-action-btn py-1 rounded bg-blue-500/20 hover:bg-blue-500/35 border border-blue-500/40 text-blue-200 text-[10px] font-semibold transition">Ping GPS</button>`
+              : `<button data-insp-action="delay" class="inspector-action-btn py-1 rounded bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/30 text-amber-300 text-[10px] font-semibold transition">Delay</button>`
+          }
+          <button data-insp-action="reroute" class="inspector-action-btn py-1 rounded bg-purple-500/15 hover:bg-purple-500/30 border border-purple-500/30 text-purple-300 text-[10px] font-semibold transition">Reroute</button>
+          <button data-insp-action="deliver" class="inspector-action-btn py-1 rounded bg-green-500/15 hover:bg-green-500/30 border border-green-500/30 text-green-300 text-[10px] font-semibold transition">Deliver</button>
+        </div>`
+      : '';
+
+    document.getElementById('inspectorType').textContent = 'Shipment Telemetry';
     document.getElementById('inspectorTitle').textContent = `${s.id} · ${s.cargo}`;
     document.getElementById('inspectorBody').innerHTML = `
-      <div class="flex justify-between"><span>Route:</span><span class="text-white font-medium">${nodes[s.origin].name} → ${nodes[s.dest].name}</span></div>
-      <div class="flex justify-between"><span>Now At:</span><span class="text-slate-200">${s.currentCity || nodes[s.origin].name}</span></div>
+      ${switcherHtml}
+      <div class="flex justify-between gap-2"><span>Route:</span><span class="text-white font-medium text-right">${nodes[s.origin].name} → ${nodes[s.dest].name}</span></div>
+      <div class="flex justify-between gap-2"><span>Now At:</span><span class="text-slate-200 text-right">${s.currentCity || nodes[s.origin].name}</span></div>
       <div class="flex justify-between"><span>GPS Fix:</span><span class="font-mono tabular-nums text-blue-400">${s.lat}, ${s.lng}</span></div>
       <div class="flex justify-between"><span>Speed / Heading:</span><span class="font-mono tabular-nums text-slate-200">${s.speedKmh} km/h · ${s.heading || 'N/A'}</span></div>
       <div class="flex justify-between"><span>Heartbeat:</span><span class="tabular-nums ${s.heartbeatLost ? 'text-red-400 font-semibold' : 'text-green-400'}">${hbLabel}</span></div>
-      <div class="flex justify-between"><span>Status:</span><span class="px-1.5 py-0.5 rounded border text-[10px] font-semibold ${st.bg} ${st.text} ${st.border}">${s.status}</span></div>
-      <div class="flex justify-between"><span>ETA:</span><span class="text-slate-200">${s.eta}</span></div>
+      <div class="flex justify-between items-center"><span>Status:</span><span class="px-1.5 py-0.5 rounded border text-[10px] font-semibold ${st.bg} ${st.text} ${st.border}">${s.status}</span></div>
+      <div class="pt-0.5">
+        <div class="flex justify-between text-[10px] text-slate-400 mb-1">
+          <span class="font-mono tabular-nums">${pct}%</span>
+          <span>ETA: ${s.eta}</span>
+        </div>
+        <div class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden">
+          <div class="h-full transition-all duration-300" style="width:${pct}%;background-color:${st.hex};"></div>
+        </div>
+      </div>
+      ${actionsHtml}
       <div class="pt-1.5">
         <button id="inspectorTrackBtn" class="w-full py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-[11px] transition">Open Live Tracking Drawer</button>
       </div>
     `;
     document.getElementById('mapInspector').classList.remove('hidden');
 
+    document.querySelectorAll('.inspector-switch-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        openShipmentInspector(btn.dataset.switchShip, corridorMatches);
+      });
+    });
+
+    document.querySelectorAll('.inspector-action-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (DM.UI && typeof DM.UI.onShipmentAction === 'function') {
+          DM.UI.onShipmentAction(s.id, btn.dataset.inspAction);
+        }
+      });
+    });
+
     const trackBtn = document.getElementById('inspectorTrackBtn');
     if (trackBtn && typeof DM.Map.onOpenTracking === 'function') {
       trackBtn.addEventListener('click', () => DM.Map.onOpenTracking(s.id));
     }
+  }
+
+  function openEdgeInspector(nodeA, nodeB) {
+    const { nodes, shipments } = DM.AppState;
+    const corridorShipments = shipments.filter(
+      (s) =>
+        (s.origin === nodeA && s.dest === nodeB) || (s.origin === nodeB && s.dest === nodeA)
+    );
+    const activeMatches = corridorShipments.filter((s) => s.status !== 'Delivered');
+    const pool = activeMatches.length > 0 ? activeMatches : corridorShipments;
+
+    if (pool.length > 0) {
+      const priority =
+        pool.find((s) => s.status === 'Missing Anomaly') ||
+        pool.find((s) => s.status === 'Delayed') ||
+        pool[0];
+      openShipmentInspector(priority.id, pool);
+      return;
+    }
+
+    const n1 = nodes[nodeA];
+    const n2 = nodes[nodeB];
+    if (!n1 || !n2) return;
+    document.getElementById('inspectorType').textContent = 'Network Corridor';
+    document.getElementById('inspectorTitle').textContent = `${n1.short} ↔ ${n2.short}`;
+    document.getElementById('inspectorBody').innerHTML = `
+      <div class="flex justify-between"><span>Route:</span><span class="text-white font-medium">${n1.name} ↔ ${n2.name}</span></div>
+      <div class="flex justify-between"><span>Active Shipments:</span><span class="font-mono tabular-nums text-green-400 font-semibold">0 (Corridor Clear)</span></div>
+    `;
+    document.getElementById('mapInspector').classList.remove('hidden');
+  }
+
+  function initSvgZoom() {
+    if (svgZoomInitialized) return;
+    const svg = document.getElementById('networkSvg');
+    if (!svg) return;
+
+    svg.addEventListener(
+      'wheel',
+      (e) => {
+        if (DM.Map.zoomLocked) return;
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 0.88 : 1.12;
+        const nextW = Math.max(320, Math.min(800, svgViewBox.w * factor));
+        const nextH = (nextW / 800) * 380;
+        const dx = (svgViewBox.w - nextW) / 2;
+        const dy = (svgViewBox.h - nextH) / 2;
+        svgViewBox.x = Math.max(0, Math.min(800 - nextW, svgViewBox.x + dx));
+        svgViewBox.y = Math.max(0, Math.min(380 - nextH, svgViewBox.y + dy));
+        svgViewBox.w = nextW;
+        svgViewBox.h = nextH;
+        svg.setAttribute(
+          'viewBox',
+          `${svgViewBox.x.toFixed(1)} ${svgViewBox.y.toFixed(1)} ${svgViewBox.w.toFixed(1)} ${svgViewBox.h.toFixed(1)}`
+        );
+      },
+      { passive: false }
+    );
+
+    svgZoomInitialized = true;
   }
 
   function buildGeoNodeHtml(n) {
@@ -105,6 +221,15 @@
         </div>
       </div>
     `;
+  }
+
+  function scheduleInvalidateSize() {
+    if (!leafletMap) return;
+    if (typeof global.requestAnimationFrame === 'function') {
+      global.requestAnimationFrame(() => leafletMap && leafletMap.invalidateSize(true));
+    }
+    setTimeout(() => leafletMap && leafletMap.invalidateSize(true), 80);
+    setTimeout(() => leafletMap && leafletMap.invalidateSize(true), 220);
   }
 
   function initGeoMap() {
@@ -165,13 +290,18 @@
       leafletMap.fitBounds(boundsCoords, { padding: [42, 42] });
     }
 
-    if (typeof global.requestAnimationFrame === 'function') {
-      global.requestAnimationFrame(() => {
-        if (leafletMap) leafletMap.invalidateSize();
+    const viewport = document.getElementById('mapViewport');
+    if (viewport && typeof global.ResizeObserver === 'function') {
+      const ro = new global.ResizeObserver(() => {
+        if (leafletMap && DM.Map.mode === 'geo') {
+          leafletMap.invalidateSize(true);
+        }
       });
+      ro.observe(viewport);
     }
 
     geoInitialized = true;
+    scheduleInvalidateSize();
     return true;
   }
 
@@ -200,16 +330,18 @@
           ((s.origin === a && s.dest === b) || (s.origin === b && s.dest === a))
       );
       const color = hasMissing ? '#ef4444' : hasDelayed ? '#f59e0b' : '#334155';
-      const weight = hasMissing || hasDelayed ? 3 : 2;
+      const weight = hasMissing || hasDelayed ? 3.5 : 2.5;
       const dashArray = hasMissing || hasDelayed ? '6 6' : null;
 
-      global.L.polyline(
+      const edgeLine = global.L.polyline(
         [
           [n1.lat, n1.lng],
           [n2.lat, n2.lng]
         ],
-        { color, weight, opacity: 0.72, dashArray }
-      ).addTo(geoEdgesGroup);
+        { color, weight, opacity: 0.78, dashArray, interactive: true }
+      );
+      edgeLine.on('click', () => openEdgeInspector(a, b));
+      edgeLine.addTo(geoEdgesGroup);
     });
 
     shipments
@@ -217,13 +349,15 @@
       .forEach((s) => {
         const n1 = nodes[s.origin];
         const color = (DM.STATUS_STYLES[s.status] || DM.STATUS_STYLES['In Transit']).hex;
-        global.L.polyline(
+        const trailLine = global.L.polyline(
           [
             [n1.lat, n1.lng],
             [s.lat, s.lng]
           ],
-          { color, weight: 3.5, opacity: 0.85, dashArray: '4 5' }
-        ).addTo(geoEdgesGroup);
+          { color, weight: 4.5, opacity: 0.88, dashArray: '4 5', interactive: true }
+        );
+        trailLine.on('click', () => openShipmentInspector(s.id));
+        trailLine.addTo(geoEdgesGroup);
       });
 
     // 2. Persistent branch markers (prevents click loss & flicker on 1s ticks)
@@ -289,6 +423,7 @@
   }
 
   function renderSvgMap() {
+    initSvgZoom();
     const { nodes, edges, shipments, selectedShipmentId } = DM.AppState;
     const edgesLayer = document.getElementById('edgesLayer');
     const nodesLayer = document.getElementById('nodesLayer');
@@ -311,7 +446,11 @@
         const stroke = hasMissing ? '#ef4444' : hasDelayed ? '#f59e0b' : '#334155';
         const width = hasMissing || hasDelayed ? '2.5' : '1.75';
         const cls = hasMissing || hasDelayed ? 'route-animated' : '';
-        return `<line x1="${n1.x}" y1="${n1.y}" x2="${n2.x}" y2="${n2.y}" stroke="${stroke}" stroke-width="${width}" stroke-opacity="0.75" class="${cls}" />`;
+        return `
+          <g class="cursor-pointer corridor-edge" data-edge-a="${a}" data-edge-b="${b}">
+            <line x1="${n1.x}" y1="${n1.y}" x2="${n2.x}" y2="${n2.y}" stroke="transparent" stroke-width="12" />
+            <line x1="${n1.x}" y1="${n1.y}" x2="${n2.x}" y2="${n2.y}" stroke="${stroke}" stroke-width="${width}" stroke-opacity="0.78" class="${cls}" />
+          </g>`;
       })
       .join('');
 
@@ -323,11 +462,22 @@
         const x = n1.x + (n2.x - n1.x) * s.progress;
         const y = n1.y + (n2.y - n1.y) * s.progress;
         const color = (DM.STATUS_STYLES[s.status] || DM.STATUS_STYLES['In Transit']).hex;
-        return `<line x1="${n1.x}" y1="${n1.y}" x2="${x}" y2="${y}" stroke="${color}" stroke-width="2.5" stroke-dasharray="3 4" stroke-opacity="0.65" />`;
+        return `
+          <g class="cursor-pointer trail-edge" data-shipment="${s.id}">
+            <line x1="${n1.x}" y1="${n1.y}" x2="${x}" y2="${y}" stroke="transparent" stroke-width="12" />
+            <line x1="${n1.x}" y1="${n1.y}" x2="${x}" y2="${y}" stroke="${color}" stroke-width="2.5" stroke-dasharray="3 4" stroke-opacity="0.75" />
+          </g>`;
       })
       .join('');
 
     edgesLayer.innerHTML = edgeMarkup + trailMarkup;
+
+    edgesLayer.querySelectorAll('.corridor-edge').forEach((el) => {
+      el.addEventListener('click', () => openEdgeInspector(el.dataset.edgeA, el.dataset.edgeB));
+    });
+    edgesLayer.querySelectorAll('.trail-edge').forEach((el) => {
+      el.addEventListener('click', () => openShipmentInspector(el.dataset.shipment));
+    });
 
     nodesLayer.innerHTML = Object.values(nodes)
       .map((n) => {
@@ -431,7 +581,30 @@
     mode: initialMode,
     userSelectedSvg: false,
     zoomLocked: false,
+    isMaximized: false,
     onOpenTracking: null,
+
+    toggleMaximize(forceState) {
+      const next = typeof forceState === 'boolean' ? forceState : !this.isMaximized;
+      this.isMaximized = next;
+
+      const card = document.getElementById('mapPanelCard');
+      const backdrop = document.getElementById('mapBackdrop');
+      const btn = document.getElementById('mapMaximizeBtn');
+
+      if (card) card.classList.toggle('map-panel-maximized', next);
+      if (backdrop) backdrop.classList.toggle('hidden', !next);
+      if (btn) {
+        btn.textContent = next ? '⤡ Minimize' : '⤢ Maximize';
+        btn.title = next ? 'Minimize minimap' : 'Maximize minimap';
+        btn.className = next
+          ? 'px-2.5 py-0.5 rounded-md text-[10px] font-semibold bg-blue-600 text-white border border-blue-500 transition'
+          : 'px-2.5 py-0.5 rounded-md text-[10px] font-semibold bg-slate-900 text-slate-200 border border-slate-700 hover:bg-slate-700 transition';
+      }
+
+      scheduleInvalidateSize();
+      return this.isMaximized;
+    },
 
     toggleZoomLock() {
       this.zoomLocked = !this.zoomLocked;
@@ -489,7 +662,7 @@
       syncModeUI(this.mode);
       this.render();
       if (this.mode === 'geo' && leafletMap) {
-        setTimeout(() => leafletMap.invalidateSize(), 50);
+        scheduleInvalidateSize();
       }
     },
 
