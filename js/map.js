@@ -333,11 +333,12 @@
       const weight = hasMissing || hasDelayed ? 3.5 : 2.5;
       const dashArray = hasMissing || hasDelayed ? '6 6' : null;
 
+      const edgeLatLngs = typeof DM.getEdgeWaypoints === 'function'
+        ? DM.getEdgeWaypoints(a, b)
+        : [[n1.lat, n1.lng], [n2.lat, n2.lng]];
+
       const edgeLine = global.L.polyline(
-        [
-          [n1.lat, n1.lng],
-          [n2.lat, n2.lng]
-        ],
+        edgeLatLngs,
         { color, weight, opacity: 0.78, dashArray, interactive: true }
       );
       edgeLine.on('click', () => openEdgeInspector(a, b));
@@ -348,10 +349,12 @@
       .filter((s) => s.status !== 'Delivered')
       .forEach((s) => {
         if (Array.isArray(s.alternatePath) && s.alternatePath.length >= 2) {
-          const latLngs = s.alternatePath
-            .map((nid) => nodes[nid])
-            .filter(Boolean)
-            .map((n) => [n.lat, n.lng]);
+          const latLngs = typeof DM.getRouteWaypoints === 'function'
+            ? DM.getRouteWaypoints(s.origin, s.dest, s.alternatePath)
+            : s.alternatePath
+                .map((nid) => nodes[nid])
+                .filter(Boolean)
+                .map((n) => [n.lat, n.lng]);
           if (latLngs.length >= 2) {
             const altLine = global.L.polyline(latLngs, {
               color: '#a855f7',
@@ -366,11 +369,18 @@
         }
         const n1 = nodes[s.origin];
         const color = (DM.STATUS_STYLES[s.status] || DM.STATUS_STYLES['In Transit']).hex;
+        const trailCoords =
+          typeof DM.getRouteWaypoints === 'function' && typeof DM.splitRouteWaypoints === 'function'
+            ? DM.splitRouteWaypoints(
+                DM.getRouteWaypoints(s.origin, s.dest, s.alternatePath),
+                s.progress
+              ).covered
+            : [
+                [n1.lat, n1.lng],
+                [s.lat, s.lng]
+              ];
         const trailLine = global.L.polyline(
-          [
-            [n1.lat, n1.lng],
-            [s.lat, s.lng]
-          ],
+          trailCoords,
           { color, weight: 4.5, opacity: 0.88, dashArray: '4 5', interactive: true }
         );
         trailLine.on('click', () => openShipmentInspector(s.id));
@@ -463,10 +473,14 @@
         const stroke = hasMissing ? '#ef4444' : hasDelayed ? '#f59e0b' : '#334155';
         const width = hasMissing || hasDelayed ? '2.5' : '1.75';
         const cls = hasMissing || hasDelayed ? 'route-animated' : '';
+        const svgPts = typeof DM.projectEdgePointsToSvg === 'function'
+          ? DM.projectEdgePointsToSvg(a, b, nodes)
+          : [[n1.x, n1.y], [n2.x, n2.y]];
+        const ptsAttr = svgPts.map((p) => `${p[0]},${p[1]}`).join(' ');
         return `
           <g class="cursor-pointer corridor-edge" data-edge-a="${a}" data-edge-b="${b}">
-            <line x1="${n1.x}" y1="${n1.y}" x2="${n2.x}" y2="${n2.y}" stroke="transparent" stroke-width="12" />
-            <line x1="${n1.x}" y1="${n1.y}" x2="${n2.x}" y2="${n2.y}" stroke="${stroke}" stroke-width="${width}" stroke-opacity="0.78" class="${cls}" />
+            <polyline points="${ptsAttr}" fill="none" stroke="transparent" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" />
+            <polyline points="${ptsAttr}" fill="none" stroke="${stroke}" stroke-width="${width}" stroke-opacity="0.78" stroke-linecap="round" stroke-linejoin="round" class="${cls}" />
           </g>`;
       })
       .join('');
@@ -476,22 +490,23 @@
       .map((s) => {
         const n1 = nodes[s.origin];
         const n2 = nodes[s.dest];
-        const x = n1.x + (n2.x - n1.x) * s.progress;
-        const y = n1.y + (n2.y - n1.y) * s.progress;
+        const routeSvgPts = typeof DM.getRouteSvgPoints === 'function'
+          ? DM.getRouteSvgPoints(s.origin, s.dest, s.alternatePath, nodes)
+          : [[n1.x, n1.y], [n2.x, n2.y]];
+        const coveredPts = typeof DM.splitRouteWaypoints === 'function'
+          ? DM.splitRouteWaypoints(routeSvgPts, s.progress).covered
+          : [[n1.x, n1.y], [n1.x + (n2.x - n1.x) * s.progress, n1.y + (n2.y - n1.y) * s.progress]];
+        const coveredAttr = coveredPts.map((p) => `${p[0]},${p[1]}`).join(' ');
         const color = (DM.STATUS_STYLES[s.status] || DM.STATUS_STYLES['In Transit']).hex;
         const altSvg =
           Array.isArray(s.alternatePath) && s.alternatePath.length >= 2
-            ? `<polyline points="${s.alternatePath
-                .map((nid) => nodes[nid])
-                .filter(Boolean)
-                .map((n) => `${n.x},${n.y}`)
-                .join(' ')}" fill="none" stroke="#a855f7" stroke-width="2.5" stroke-dasharray="6 4" stroke-opacity="0.9" />`
+            ? `<polyline points="${routeSvgPts.map((p) => `${p[0]},${p[1]}`).join(' ')}" fill="none" stroke="#a855f7" stroke-width="2.5" stroke-dasharray="6 4" stroke-opacity="0.9" stroke-linejoin="round" />`
             : '';
         return `
           <g class="cursor-pointer trail-edge" data-shipment="${s.id}">
             ${altSvg}
-            <line x1="${n1.x}" y1="${n1.y}" x2="${x}" y2="${y}" stroke="transparent" stroke-width="12" />
-            <line x1="${n1.x}" y1="${n1.y}" x2="${x}" y2="${y}" stroke="${color}" stroke-width="2.5" stroke-dasharray="3 4" stroke-opacity="0.75" />
+            <polyline points="${coveredAttr}" fill="none" stroke="transparent" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" />
+            <polyline points="${coveredAttr}" fill="none" stroke="${color}" stroke-width="2.5" stroke-dasharray="3 4" stroke-opacity="0.85" stroke-linecap="round" stroke-linejoin="round" />
           </g>`;
       })
       .join('');
@@ -539,8 +554,14 @@
     activeShipments.forEach((s) => {
       const n1 = nodes[s.origin];
       const n2 = nodes[s.dest];
-      const x = n1.x + (n2.x - n1.x) * s.progress;
-      const y = n1.y + (n2.y - n1.y) * s.progress;
+      const routeSvgPts = typeof DM.getRouteSvgPoints === 'function'
+        ? DM.getRouteSvgPoints(s.origin, s.dest, s.alternatePath, nodes)
+        : [[n1.x, n1.y], [n2.x, n2.y]];
+      const pos = typeof DM.splitRouteWaypoints === 'function'
+        ? DM.splitRouteWaypoints(routeSvgPts, s.progress).position
+        : [n1.x + (n2.x - n1.x) * s.progress, n1.y + (n2.y - n1.y) * s.progress];
+      const x = pos[0];
+      const y = pos[1];
       const color = (DM.STATUS_STYLES[s.status] || DM.STATUS_STYLES['In Transit']).hex;
       const showPulse = s.status === 'Missing Anomaly' || s.status === 'Delayed';
       const isSelected = selectedShipmentId === s.id;
@@ -763,18 +784,18 @@
           })
         }).addTo(previewLayer);
 
+        const previewPts = typeof DM.getRouteWaypoints === 'function'
+          ? DM.getRouteWaypoints(originId, destId)
+          : [
+              [n1.lat, n1.lng],
+              [n2.lat, n2.lng]
+            ];
         global.L.polyline(
-          [
-            [n1.lat, n1.lng],
-            [n2.lat, n2.lng]
-          ],
-          { color: '#3b82f6', weight: 3, opacity: 0.9 }
+          previewPts,
+          { color: '#3b82f6', weight: 3.5, opacity: 0.9 }
         ).addTo(previewLayer);
         previewMap.fitBounds(
-          [
-            [n1.lat, n1.lng],
-            [n2.lat, n2.lng]
-          ],
+          previewPts,
           { padding: [32, 32] }
         );
       } else {
@@ -829,21 +850,29 @@
 
       drawerLayer.clearLayers();
 
-      // Covered route (coloured line)
+      const fullRoutePts = typeof DM.getRouteWaypoints === 'function'
+        ? DM.getRouteWaypoints(shipment.origin, shipment.dest, shipment.alternatePath)
+        : [
+            [n1.lat, n1.lng],
+            [n2.lat, n2.lng]
+          ];
+      const splitRoute = typeof DM.splitRouteWaypoints === 'function'
+        ? DM.splitRouteWaypoints(fullRoutePts, shipment.progress)
+        : {
+            position: [shipment.lat, shipment.lng],
+            covered: [[n1.lat, n1.lng], [shipment.lat, shipment.lng]],
+            remaining: [[shipment.lat, shipment.lng], [n2.lat, n2.lng]]
+          };
+
+      // Covered route (coloured line along highway waypoints)
       global.L.polyline(
-        [
-          [n1.lat, n1.lng],
-          [shipment.lat, shipment.lng]
-        ],
+        splitRoute.covered,
         { color, weight: 4, opacity: 0.95 }
       ).addTo(drawerLayer);
 
-      // Remaining route (grey dashed line)
+      // Remaining route (grey dashed line along highway waypoints)
       global.L.polyline(
-        [
-          [shipment.lat, shipment.lng],
-          [n2.lat, n2.lng]
-        ],
+        splitRoute.remaining,
         { color: '#64748b', weight: 3, opacity: 0.85, dashArray: '5 5' }
       ).addTo(drawerLayer);
 
@@ -866,7 +895,7 @@
 
       // Live position marker
       if (shipment.status !== 'Delivered') {
-        global.L.circleMarker([shipment.lat, shipment.lng], {
+        global.L.circleMarker(splitRoute.position, {
           radius: 7,
           color: '#0f172a',
           weight: 2,
@@ -877,10 +906,7 @@
 
       if (drawerMap._dmFittedId !== shipment.id) {
         drawerMap.fitBounds(
-          [
-            [n1.lat, n1.lng],
-            [n2.lat, n2.lng]
-          ],
+          fullRoutePts,
           { padding: [34, 34] }
         );
         drawerMap._dmFittedId = shipment.id;

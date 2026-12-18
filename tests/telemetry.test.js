@@ -80,6 +80,19 @@ test('computeGeoPosition interpolates coordinates and computeHeading returns com
 
   const heading = DM.computeHeading('central', 'hubballi');
   assert.match(heading, /^(N|NE|E|SE|S|SW|W|NW)\s+\d+°$/);
+
+  // Road-curved route waypoints, SVG projection, and splitRouteWaypoints
+  const edgePts = DM.getEdgeWaypoints('central', 'hubballi');
+  assert.ok(edgePts.length >= 6, 'corridor edge must have curved highway waypoints');
+  const altPts = DM.getRouteWaypoints('mangaluru', 'hubballi', ['mangaluru', 'mysuru', 'hubballi']);
+  assert.ok(altPts.length >= 12);
+  const split = DM.splitRouteWaypoints(altPts, 0.5);
+  assert.ok(split.covered.length >= 2 && split.remaining.length >= 2);
+  assert.deepEqual(split.covered[split.covered.length - 1], split.remaining[0]);
+  const svgPts = DM.projectEdgePointsToSvg('central', 'mysuru');
+  assert.equal(svgPts[0][0], DM.NETWORK_NODES.central.x);
+  assert.equal(svgPts[svgPts.length - 1][1], DM.NETWORK_NODES.mysuru.y);
+  assert.ok(svgPts.length === DM.getEdgeWaypoints('central', 'mysuru').length);
 });
 
 test('heartbeat watchdog, drop_heartbeat, stock validation, and delivered lock work properly', () => {
