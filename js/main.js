@@ -136,6 +136,21 @@
   document.getElementById('usageProductType').addEventListener('change', () => UI.syncRestockForms('usage', true));
   document.getElementById('usageProduct').addEventListener('change', () => UI.syncRestockForms('usage', true));
 
+  // Supplier Scorecard Sortable Column Headers (CP3)
+  document.querySelectorAll('.supplier-sort-th').forEach((th) => {
+    th.addEventListener('click', () => {
+      const key = th.dataset.sortSupplier;
+      if (!key) return;
+      if (UI.supplierSortKey === key) {
+        UI.supplierSortDir = UI.supplierSortDir === 'asc' ? 'desc' : 'asc';
+      } else {
+        UI.supplierSortKey = key;
+        UI.supplierSortDir = key === 'name' ? 'asc' : 'desc';
+      }
+      UI.renderSupplierScorecard();
+    });
+  });
+
   // New Shipment Modal Bindings + Live Route Preview Map
   const modal = document.getElementById('newShipmentModal');
   const formError = document.getElementById('formError');

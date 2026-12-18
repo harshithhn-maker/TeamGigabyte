@@ -737,6 +737,118 @@
       this.syncRestockForms('restock', !isTypingRestock);
     },
 
+    supplierSortKey: 'reliabilityScore',
+    supplierSortDir: 'desc',
+
+    renderSupplierScorecard() {
+      const tbody = document.getElementById('supplierTableBody');
+      const bannerEl = document.getElementById('supplierBackupBanner');
+      if (!tbody || !bannerEl) return;
+
+      const rawList = Array.isArray(DM.AppState.suppliers) && DM.AppState.suppliers.length > 0
+        ? DM.AppState.suppliers
+        : typeof DM.computeSupplierScorecard === 'function'
+          ? DM.computeSupplierScorecard(DM.AppState.shipments)
+          : [];
+
+      const sortKey = this.supplierSortKey || 'reliabilityScore';
+      const dirMult = this.supplierSortDir === 'asc' ? 1 : -1;
+      const items = [...rawList].sort((a, b) => {
+        const va = a[sortKey];
+        const vb = b[sortKey];
+        if (typeof va === 'string' && typeof vb === 'string') {
+          return va.localeCompare(vb) * dirMult;
+        }
+        const diff = Number(va || 0) - Number(vb || 0);
+        if (diff !== 0) return diff * dirMult;
+        return String(a.name).localeCompare(String(b.name));
+      });
+
+      const criticalList = rawList.filter((s) => s.trustTier === 'Critical Risk');
+      const rankedTrusted = [...rawList]
+        .filter((s) => s.trustTier !== 'Critical Risk')
+        .sort((a, b) => b.reliabilityScore - a.reliabilityScore || b.onTimeRatePct - a.onTimeRatePct);
+      const bestBackup = rankedTrusted[0] || null;
+
+      if (criticalList.length > 0 && bestBackup) {
+        const worst = criticalList[0];
+        const affected = (DM.AppState.shipments || []).find(
+          (sh) => sh.carrier === worst.name && sh.status !== 'Delivered'
+        );
+        const rerouteBtn = affected
+          ? `<button id="supplierBackupRerouteBtn" type="button" data-reroute-id="${affected.id}" class="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-semibold transition shrink-0">Reroute ${affected.id} via ${bestBackup.name}</button>`
+          : '';
+        bannerEl.className = 'bg-red-500/10 border border-red-500/40 rounded-lg p-3 flex flex-wrap items-center justify-between gap-3 text-xs';
+        bannerEl.innerHTML = `
+          <div>
+            <div class="text-[10px] font-bold uppercase tracking-wider text-red-300">Recommended Backup Vendor Alert</div>
+            <div class="text-slate-200 mt-0.5">
+              <strong class="text-red-300">${worst.name}</strong> dropped to <span class="font-mono font-bold text-red-400">${worst.reliabilityScore}/100 (Critical Risk)</span>.
+              Recommended Backup Vendor: <strong class="text-green-400">${bestBackup.name}</strong> (<span class="font-mono text-green-300">${bestBackup.reliabilityScore}/100 · ${bestBackup.trustTier}</span>).
+            </div>
+          </div>
+          ${rerouteBtn}
+        `;
+        const btn = document.getElementById('supplierBackupRerouteBtn');
+        if (btn) {
+          btn.addEventListener('click', () => {
+            if (typeof this.onShipmentAction === 'function') {
+              this.onShipmentAction(btn.dataset.rerouteId, 'reroute');
+            }
+          });
+        }
+      } else if (bestBackup) {
+        bannerEl.className = 'bg-green-500/10 border border-green-500/30 rounded-lg p-3 flex flex-wrap items-center justify-between gap-3 text-xs';
+        bannerEl.innerHTML = `
+          <div>
+            <div class="text-[10px] font-bold uppercase tracking-wider text-green-300">Recommended Backup Vendor Status</div>
+            <div class="text-slate-200 mt-0.5">
+              No Critical Risk carriers detected. Top standby carrier: <strong class="text-green-400">${bestBackup.name}</strong> (<span class="font-mono text-green-300">${bestBackup.reliabilityScore}/100 · ${bestBackup.trustTier}</span>).
+            </div>
+          </div>
+        `;
+      }
+
+      tbody.innerHTML = items.length
+        ? items
+            .map((sup) => {
+              const tierCls =
+                sup.trustTier === 'Trusted'
+                  ? 'bg-green-500/15 text-green-300 border-green-500/40'
+                  : sup.trustTier === 'Watchlist'
+                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                    : 'bg-red-500/15 text-red-300 border-red-500/50';
+              const barColor =
+                sup.reliabilityScore >= 85
+                  ? '#22c55e'
+                  : sup.reliabilityScore >= 60
+                    ? '#f59e0b'
+                    : '#ef4444';
+              return `
+                <tr class="hover:bg-slate-700/30 transition">
+                  <td class="py-2.5 px-3 font-semibold text-white whitespace-nowrap">${sup.name}</td>
+                  <td class="py-2.5 px-3 font-mono tabular-nums text-slate-200">${sup.totalShipments}</td>
+                  <td class="py-2.5 px-3 font-mono tabular-nums text-slate-200">${sup.onTimeRatePct}% <span class="text-[10px] text-slate-400">(${sup.deliveredOnTime}/${sup.totalShipments})</span></td>
+                  <td class="py-2.5 px-3 font-mono tabular-nums ${sup.avgDelayHrs > 0 ? 'text-amber-300 font-semibold' : 'text-slate-300'}">${sup.avgDelayHrs} hrs</td>
+                  <td class="py-2.5 px-3 font-mono tabular-nums ${sup.missingAnomalyCount > 0 ? 'text-red-400 font-bold' : 'text-slate-300'}">${sup.missingAnomalyCount}</td>
+                  <td class="py-2.5 px-3 min-w-[160px]">
+                    <div class="flex items-center gap-2">
+                      <div class="flex-1 h-2 bg-slate-900 rounded-full overflow-hidden">
+                        <div class="h-full transition-all duration-300" style="width:${sup.reliabilityScore}%;background-color:${barColor};"></div>
+                      </div>
+                      <span class="font-mono tabular-nums font-bold text-white w-8 text-right">${sup.reliabilityScore}</span>
+                    </div>
+                  </td>
+                  <td class="py-2.5 px-3 text-right whitespace-nowrap">
+                    <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${tierCls}">${sup.trustTier}</span>
+                  </td>
+                </tr>
+              `;
+            })
+            .join('')
+        : '<tr><td colspan="7" class="py-6 text-center text-slate-400">No supplier records available.</td></tr>';
+    },
+
     syncUpdateModalLockState() {
       const sel = document.getElementById('updateShipmentSelect');
       const errEl = document.getElementById('updateFormError');
@@ -1053,6 +1165,7 @@
       DM.Map.render();
       this.renderTable();
       this.renderRestock();
+      this.renderSupplierScorecard();
       this.renderInventory();
       this.renderBranchDashboard();
       this.renderLogs();

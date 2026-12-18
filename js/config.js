@@ -681,6 +681,141 @@
     return { sdg9, sdg12, sdg13 };
   };
 
+  DM.DEFAULT_SUPPLIERS = [
+    { supplierId: 'SUP-DFE', name: 'Dunder Fleet Express' },
+    { supplierId: 'SUP-DPH', name: 'Deccan Paper Haulers' },
+    { supplierId: 'SUP-MFC', name: 'Malnad Freight Co.' },
+    { supplierId: 'SUP-KVL', name: 'Kaveri Logistics' }
+  ];
+
+  DM.resolveSupplierId = function resolveSupplierId(carrierName) {
+    const clean = String(carrierName || 'Dunder Fleet Express').trim();
+    const match = DM.DEFAULT_SUPPLIERS.find(
+      (s) => s.name.toLowerCase() === clean.toLowerCase()
+    );
+    if (match) return match.supplierId;
+    const slug = clean
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 12);
+    return `SUP-${slug || 'CUSTOM'}`;
+  };
+
+  DM.parseShipmentDelayHours = function parseShipmentDelayHours(shipment) {
+    if (!shipment) return 0;
+    const etaStr = String(shipment.eta || '');
+    const minsMatch = etaStr.match(/\+(\d+)\s*m/i);
+    if (minsMatch) {
+      return Number((Number(minsMatch[1]) / 60).toFixed(2));
+    }
+    const hrsMatch = etaStr.match(/\+(\d+(?:\.\d+)?)\s*h/i);
+    if (hrsMatch) {
+      return Number(Number(hrsMatch[1]).toFixed(2));
+    }
+    if (shipment.status === 'Delayed') {
+      return 0.75;
+    }
+    return 0;
+  };
+
+  DM.computeSupplierScorecard = function computeSupplierScorecard(shipments = []) {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const byName = new Map();
+
+    for (const def of DM.DEFAULT_SUPPLIERS) {
+      byName.set(def.name, {
+        supplierId: def.supplierId,
+        name: def.name,
+        shipments: []
+      });
+    }
+
+    for (const s of shipments || []) {
+      const name = String(s.carrier || 'Dunder Fleet Express').trim();
+      if (!byName.has(name)) {
+        byName.set(name, {
+          supplierId: DM.resolveSupplierId(name),
+          name,
+          shipments: []
+        });
+      }
+      byName.get(name).shipments.push(s);
+    }
+
+    const list = [];
+    for (const entry of byName.values()) {
+      const rows = entry.shipments;
+      const totalShipments = rows.length;
+      let deliveredOnTime = 0;
+      let delayedCount = 0;
+      let missingAnomalyCount = 0;
+      let reroutedCount = 0;
+      let totalDelayHrs = 0;
+
+      for (const s of rows) {
+        const isOverdue = Boolean(
+          s.status !== 'Delivered' && s.expectedDelivery && s.expectedDelivery < todayStr
+        );
+        if (s.status === 'Missing Anomaly') {
+          missingAnomalyCount += 1;
+        } else if (s.status === 'Delayed' || isOverdue) {
+          delayedCount += 1;
+          totalDelayHrs += DM.parseShipmentDelayHours(s) || 1.0;
+        } else if (s.status === 'Delivered') {
+          deliveredOnTime += 1;
+        } else if (s.status === 'Rerouted') {
+          reroutedCount += 1;
+        }
+      }
+
+      const onTimeRatePct =
+        totalShipments > 0
+          ? Number(((deliveredOnTime / totalShipments) * 100).toFixed(1))
+          : 100;
+      const avgDelayHrs =
+        totalShipments > 0 ? Number((totalDelayHrs / totalShipments).toFixed(2)) : 0;
+
+      let reliabilityScore = 100;
+      if (totalShipments > 0) {
+        const delayRatio = delayedCount / totalShipments;
+        const missingRatio = missingAnomalyCount / totalShipments;
+        const raw =
+          100 -
+          delayRatio * 30 -
+          delayedCount * 5 -
+          missingRatio * 65 -
+          missingAnomalyCount * 15 +
+          (reroutedCount > 0 ? Math.min(4, reroutedCount * 2) : 0) +
+          (deliveredOnTime > 0 ? Math.min(5, deliveredOnTime * 2) : 0);
+        reliabilityScore = Math.max(0, Math.min(100, Math.round(raw)));
+      }
+
+      const trustTier =
+        reliabilityScore >= 85
+          ? 'Trusted'
+          : reliabilityScore >= 60
+            ? 'Watchlist'
+            : 'Critical Risk';
+
+      list.push({
+        supplierId: entry.supplierId,
+        name: entry.name,
+        totalShipments,
+        deliveredOnTime,
+        delayedCount,
+        missingAnomalyCount,
+        onTimeRatePct,
+        avgDelayHrs,
+        reliabilityScore,
+        trustTier
+      });
+    }
+
+    list.sort((a, b) => b.reliabilityScore - a.reliabilityScore || a.name.localeCompare(b.name));
+    return list;
+  };
+
   DM.INITIAL_SHIPMENTS = [
     {
       id: 'DM-101',

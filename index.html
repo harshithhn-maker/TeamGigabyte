@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Dunder Mifflin Supply Chain Command Center — CP1: Shipment Tracker</title>
+  <title>Dunder Mifflin Supply Chain Command Center — CP3: Supplier Scorecard</title>
   <!-- Tailwind CSS (non-blocking so slow CDN never freezes initial render) -->
   <script async src="https://cdn.tailwindcss.com"></script>
   <!-- Leaflet CSS (non-blocking preload) & fallback SVG if offline -->
@@ -25,9 +25,9 @@
         <div>
           <div class="flex items-center gap-2 flex-wrap">
             <h1 class="text-base sm:text-lg font-bold tracking-tight text-white">Dunder Mifflin Command Center</h1>
-            <span class="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded-full bg-blue-500/15 text-blue-400 border border-blue-500/30">Path 4 · CP1</span>
+            <span class="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded-full bg-blue-500/15 text-blue-400 border border-blue-500/30">PATH 4 · CP3</span>
           </div>
-          <p class="text-xs text-slate-400">The Shipment Tracker — Real-Time Supply Chain Visibility</p>
+          <p class="text-xs text-slate-400">Real-Time Shipment Visibility, Restock Planner &amp; Supplier Scorecard</p>
         </div>
       </div>
 
@@ -474,6 +474,47 @@
           </div>
           <button type="submit" class="px-3 py-1.5 rounded bg-purple-600 hover:bg-purple-500 text-white font-semibold transition">Log Usage</button>
         </form>
+      </div>
+    </section>
+
+    <!-- Row 3B: Supplier Performance & Reliability Scorecard (CP3) -->
+    <section id="supplierScorecardSection" class="bg-slate-800 border border-slate-700 rounded-xl p-4 space-y-4">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2">
+        <div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <h2 class="text-sm font-semibold text-white">Supplier Performance &amp; Reliability Scorecard</h2>
+            <span class="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded bg-purple-500/20 text-purple-300 border border-purple-500/30">CP3 Live</span>
+          </div>
+          <p class="text-[11px] text-slate-400">Click any column header to sort. Weighted score penalizes transit delays and missing-paper telemetry anomalies.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-[10px]">
+          <span class="px-2 py-0.5 rounded-full bg-green-500/15 border border-green-500/30 text-green-300 font-semibold">Trusted ≥85</span>
+          <span class="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 font-semibold">Watchlist 60–84</span>
+          <span class="px-2 py-0.5 rounded-full bg-red-500/15 border border-red-500/40 text-red-300 font-semibold">Critical Risk &lt;60</span>
+        </div>
+      </div>
+
+      <!-- Recommended Backup Vendor Callout -->
+      <div id="supplierBackupBanner" class="bg-slate-900 border border-slate-700 rounded-lg p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <!-- Populated dynamically -->
+      </div>
+
+      <!-- Sortable Supplier Table -->
+      <div class="overflow-x-auto border border-slate-700 rounded-lg">
+        <table id="supplierScorecardTable" class="w-full text-left border-collapse">
+          <thead>
+            <tr class="bg-slate-900/90 border-b border-slate-700 text-[10px] font-semibold uppercase tracking-wider text-slate-400 select-none">
+              <th data-sort-supplier="name" class="supplier-sort-th cursor-pointer hover:text-white py-2.5 px-3 whitespace-nowrap">Supplier Name ↕</th>
+              <th data-sort-supplier="totalShipments" class="supplier-sort-th cursor-pointer hover:text-white py-2.5 px-3 whitespace-nowrap">Total Shipments ↕</th>
+              <th data-sort-supplier="onTimeRatePct" class="supplier-sort-th cursor-pointer hover:text-white py-2.5 px-3 whitespace-nowrap">On-Time % ↕</th>
+              <th data-sort-supplier="avgDelayHrs" class="supplier-sort-th cursor-pointer hover:text-white py-2.5 px-3 whitespace-nowrap">Avg Delay ↕</th>
+              <th data-sort-supplier="missingAnomalyCount" class="supplier-sort-th cursor-pointer hover:text-white py-2.5 px-3 whitespace-nowrap">Missing Anomalies ↕</th>
+              <th data-sort-supplier="reliabilityScore" class="supplier-sort-th cursor-pointer hover:text-white py-2.5 px-3 whitespace-nowrap min-w-[170px]">Reliability Score ↕</th>
+              <th data-sort-supplier="trustTier" class="supplier-sort-th cursor-pointer hover:text-white py-2.5 px-3 text-right whitespace-nowrap">Trust Tier ↕</th>
+            </tr>
+          </thead>
+          <tbody id="supplierTableBody" class="divide-y divide-slate-700/60 text-xs"></tbody>
+        </table>
       </div>
     </section>
 

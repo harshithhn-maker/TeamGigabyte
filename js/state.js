@@ -148,6 +148,7 @@
     edges: DM.NETWORK_EDGES.map((edge) => [...edge]),
     transportModes: cloneModes(DM.TRANSPORT_MODES),
     shipments: initialShipments,
+    suppliers: typeof DM.computeSupplierScorecard === 'function' ? DM.computeSupplierScorecard(initialShipments) : [],
     restockItems: buildInitialRestock(initialShipments).map((r) => enrichRestockItem(r, initialShipments)),
     usageLogs: [],
     auditEvents: [],
@@ -190,11 +191,18 @@
       this.restockItems = this.restockItems.map((r) => enrichRestockItem(r, this.shipments));
     },
 
+    recomputeSuppliers() {
+      if (typeof DM.computeSupplierScorecard === 'function') {
+        this.suppliers = DM.computeSupplierScorecard(this.shipments);
+      }
+    },
+
     reset() {
       this.nodes = cloneNodes(DM.NETWORK_NODES);
       this.edges = DM.NETWORK_EDGES.map((edge) => [...edge]);
       this.transportModes = cloneModes(DM.TRANSPORT_MODES);
       this.shipments = cloneShipments(DM.INITIAL_SHIPMENTS);
+      this.recomputeSuppliers();
       this.restockItems = buildInitialRestock(this.shipments).map((r) => enrichRestockItem(r, this.shipments));
       this.usageLogs = [];
       this.auditEvents = [];
@@ -244,11 +252,15 @@
 
     getSnapshot() {
       this.recomputeRestock();
+      if (!Array.isArray(this.suppliers) || this.suppliers.length === 0) {
+        this.recomputeSuppliers();
+      }
       return {
         nodes: cloneNodes(this.nodes),
         edges: this.edges.map((e) => [...e]),
         transportModes: cloneModes(this.transportModes),
         shipments: cloneShipments(this.shipments),
+        suppliers: cloneList(this.suppliers),
         restockItems: cloneRestock(this.restockItems),
         usageLogs: cloneList(this.usageLogs),
         auditEvents: cloneList(this.auditEvents),
@@ -268,6 +280,8 @@
       if (snapshot.edges) this.edges = snapshot.edges.map((e) => [...e]);
       if (snapshot.transportModes) this.transportModes = cloneModes(snapshot.transportModes);
       if (snapshot.shipments) this.shipments = cloneShipments(snapshot.shipments);
+      if (Array.isArray(snapshot.suppliers)) this.suppliers = cloneList(snapshot.suppliers);
+      else this.recomputeSuppliers();
       if (Array.isArray(snapshot.restockItems)) this.restockItems = cloneRestock(snapshot.restockItems);
       if (Array.isArray(snapshot.usageLogs)) this.usageLogs = cloneList(snapshot.usageLogs);
       if (Array.isArray(snapshot.auditEvents)) this.auditEvents = cloneList(snapshot.auditEvents);
@@ -382,6 +396,7 @@
         );
       }
       this.recomputeRestock();
+      this.recomputeSuppliers();
       return shipment;
     },
 
@@ -521,6 +536,7 @@
 
       pushBreadcrumb(s, s.status, s.currentCity);
       this.recomputeRestock();
+      this.recomputeSuppliers();
       return s;
     },
 
@@ -595,6 +611,7 @@
       }
 
       this.recomputeRestock();
+      this.recomputeSuppliers();
       return s;
     },
 
@@ -769,6 +786,7 @@
 
       this.lastRefreshed = DM.formatTime(new Date(now));
       this.recomputeRestock();
+      this.recomputeSuppliers();
       return events;
     }
   };

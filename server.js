@@ -175,6 +175,17 @@ function createTelemetryServer(options = {}) {
       return sendJson(res, 200, AppState.getSnapshot());
     }
 
+    if (req.method === 'GET' && urlPath === '/api/suppliers') {
+      const suppliers = Array.isArray(AppState.suppliers) ? AppState.suppliers : [];
+      const critical = suppliers.filter((s) => s.trustTier === 'Critical Risk');
+      const bestAlt = suppliers.find((s) => s.trustTier !== 'Critical Risk') || suppliers[0] || null;
+      return sendJson(res, 200, {
+        suppliers,
+        criticalCount: critical.length,
+        backupRecommendation: critical.length && bestAlt ? { flagged: critical, recommendedBackup: bestAlt } : null
+      });
+    }
+
     if (req.method === 'GET' && urlPath === '/api/stream') {
       const maxSseClients = options.maxSseClients || 2;
       while (sseClients.size >= maxSseClients) {

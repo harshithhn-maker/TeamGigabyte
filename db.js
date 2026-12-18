@@ -109,11 +109,26 @@ function createNormalizedSchema(db) {
       FOREIGN KEY (sku_id) REFERENCES products(sku_id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS suppliers (
+      supplier_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      total_shipments INTEGER NOT NULL DEFAULT 0,
+      delivered_on_time INTEGER NOT NULL DEFAULT 0,
+      delayed_count INTEGER NOT NULL DEFAULT 0,
+      missing_anomaly_count INTEGER NOT NULL DEFAULT 0,
+      on_time_rate_pct REAL NOT NULL DEFAULT 100,
+      avg_delay_hrs REAL NOT NULL DEFAULT 0,
+      reliability_score INTEGER NOT NULL DEFAULT 100,
+      trust_tier TEXT NOT NULL DEFAULT 'Trusted',
+      updated_at INTEGER NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS shipments (
       shipment_id TEXT PRIMARY KEY,
       origin_id TEXT NOT NULL,
       dest_id TEXT NOT NULL,
       mode_id TEXT NOT NULL,
+      supplier_id TEXT NULL,
       carrier TEXT NOT NULL,
       status TEXT NOT NULL,
       progress_pct REAL NOT NULL DEFAULT 4,
@@ -135,6 +150,7 @@ function createNormalizedSchema(db) {
       FOREIGN KEY (origin_id) REFERENCES branches(branch_id),
       FOREIGN KEY (dest_id) REFERENCES branches(branch_id),
       FOREIGN KEY (mode_id) REFERENCES transport_modes(mode_id),
+      FOREIGN KEY (supplier_id) REFERENCES suppliers(supplier_id),
       FOREIGN KEY (parent_pool_id) REFERENCES shipments(shipment_id) ON DELETE SET NULL
     );
 
@@ -222,6 +238,60 @@ function seedReferenceData(db, seedConfig) {
   `);
   for (const m of Object.values(seedConfig.TRANSPORT_MODES)) {
     upsertMode.run(m.modeId, m.label, m.capacityReams, m.speedKmh, m.costPerKm, m.co2FactorKgPerTkm);
+  }
+
+  const upsertSupplier = db.prepare(`
+    INSERT INTO suppliers (
+      supplier_id, name, total_shipments, delivered_on_time, delayed_count,
+      missing_anomaly_count, on_time_rate_pct, avg_delay_hrs, reliability_score,
+      trust_tier, updated_at
+    ) VALUES (?, ?, 0, 0, 0, 0, 100, 0, 100, 'Trusted', ?)
+    ON CONFLICT(supplier_id) DO NOTHING
+  `);
+  const now = Date.now();
+  for (const sup of seedConfig.DEFAULT_SUPPLIERS || []) {
+    upsertSupplier.run(sup.supplierId, sup.name, now);
+  }
+}
+
+function ensureSuppliersUpgrade(db, seedConfig) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS suppliers (
+      supplier_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      total_shipments INTEGER NOT NULL DEFAULT 0,
+      delivered_on_time INTEGER NOT NULL DEFAULT 0,
+      delayed_count INTEGER NOT NULL DEFAULT 0,
+      missing_anomaly_count INTEGER NOT NULL DEFAULT 0,
+      on_time_rate_pct REAL NOT NULL DEFAULT 100,
+      avg_delay_hrs REAL NOT NULL DEFAULT 0,
+      reliability_score INTEGER NOT NULL DEFAULT 100,
+      trust_tier TEXT NOT NULL DEFAULT 'Trusted',
+      updated_at INTEGER NOT NULL
+    );
+  `);
+  const cols = db.prepare('PRAGMA table_info(shipments)').all().map((c) => c.name);
+  if (!cols.includes('supplier_id')) {
+    db.exec('ALTER TABLE shipments ADD COLUMN supplier_id TEXT NULL REFERENCES suppliers(supplier_id);');
+  }
+  const now = Date.now();
+  const upsertSup = db.prepare(`
+    INSERT INTO suppliers (
+      supplier_id, name, total_shipments, delivered_on_time, delayed_count,
+      missing_anomaly_count, on_time_rate_pct, avg_delay_hrs, reliability_score,
+      trust_tier, updated_at
+    ) VALUES (?, ?, 0, 0, 0, 0, 100, 0, 100, 'Trusted', ?)
+    ON CONFLICT(name) DO NOTHING
+  `);
+  for (const sup of seedConfig.DEFAULT_SUPPLIERS || []) {
+    upsertSup.run(sup.supplierId, sup.name, now);
+  }
+  const existingCarriers = db.prepare('SELECT DISTINCT carrier FROM shipments').all();
+  for (const row of existingCarriers) {
+    const carrierName = String(row.carrier || 'Dunder Fleet Express').trim();
+    const sid = seedConfig.resolveSupplierId(carrierName);
+    upsertSup.run(sid, carrierName, now);
+    db.prepare('UPDATE shipments SET supplier_id = ? WHERE carrier = ? AND supplier_id IS NULL').run(sid, row.carrier);
   }
 }
 
@@ -470,6 +540,7 @@ function initDatabase(dbPath, seedConfig) {
   }
 
   db.exec('PRAGMA foreign_keys = ON;');
+  ensureSuppliersUpgrade(db, seedConfig);
   seedReferenceData(db, seedConfig);
 
   // If brand-new 3NF database (no shipments yet), seed initial Karnataka shipments & inventory atomically
@@ -514,6 +585,48 @@ function initDatabase(dbPath, seedConfig) {
     }
   }
   syncBranchInventoryFromShipments();
+
+  function syncSuppliersFromShipments() {
+    const rows = db
+      .prepare('SELECT shipment_id AS id, carrier, status, eta, expected_delivery AS expectedDelivery FROM shipments')
+      .all();
+    const scorecard = seedConfig.computeSupplierScorecard(rows);
+    const now = Date.now();
+    const upsertSup = db.prepare(`
+      INSERT INTO suppliers (
+        supplier_id, name, total_shipments, delivered_on_time, delayed_count,
+        missing_anomaly_count, on_time_rate_pct, avg_delay_hrs, reliability_score,
+        trust_tier, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(supplier_id) DO UPDATE SET
+        name = excluded.name,
+        total_shipments = excluded.total_shipments,
+        delivered_on_time = excluded.delivered_on_time,
+        delayed_count = excluded.delayed_count,
+        missing_anomaly_count = excluded.missing_anomaly_count,
+        on_time_rate_pct = excluded.on_time_rate_pct,
+        avg_delay_hrs = excluded.avg_delay_hrs,
+        reliability_score = excluded.reliability_score,
+        trust_tier = excluded.trust_tier,
+        updated_at = excluded.updated_at
+    `);
+    for (const sup of scorecard) {
+      upsertSup.run(
+        sup.supplierId,
+        sup.name,
+        sup.totalShipments,
+        sup.deliveredOnTime,
+        sup.delayedCount,
+        sup.missingAnomalyCount,
+        sup.onTimeRatePct,
+        sup.avgDelayHrs,
+        sup.reliabilityScore,
+        sup.trustTier,
+        now
+      );
+    }
+  }
+  syncSuppliersFromShipments();
 
   function getBranchTotalStock(branchId) {
     const row = db
@@ -783,6 +896,23 @@ function initDatabase(dbPath, seedConfig) {
         createdAt: e.created_at,
         time: seedConfig.formatTime(new Date(e.created_at))
       }));
+
+    appState.suppliers = db
+      .prepare('SELECT * FROM suppliers ORDER BY reliability_score DESC, name ASC')
+      .all()
+      .map((sup) => ({
+        supplierId: sup.supplier_id,
+        name: sup.name,
+        totalShipments: sup.total_shipments,
+        deliveredOnTime: sup.delivered_on_time,
+        delayedCount: sup.delayed_count,
+        missingAnomalyCount: sup.missing_anomaly_count,
+        onTimeRatePct: sup.on_time_rate_pct,
+        avgDelayHrs: sup.avg_delay_hrs,
+        reliabilityScore: sup.reliability_score,
+        trustTier: sup.trust_tier,
+        updatedAt: sup.updated_at
+      }));
   }
 
   let txDepth = 0;
@@ -868,20 +998,28 @@ function initDatabase(dbPath, seedConfig) {
       const distKm = seedConfig.computeDistanceKm(origin, dest);
       const etaMins = Math.max(15, Math.round((distKm / mode.speedKmh) * 60));
       const etaLabel = etaMins >= 60 ? `${Math.floor(etaMins / 60)}h ${etaMins % 60}m` : `${etaMins}m`;
+      const carrierName = String(carrier || 'Dunder Fleet Express').trim();
+      const supplierId = seedConfig.resolveSupplierId(carrierName);
+      db.prepare(`
+        INSERT INTO suppliers (supplier_id, name, total_shipments, delivered_on_time, delayed_count, missing_anomaly_count, on_time_rate_pct, avg_delay_hrs, reliability_score, trust_tier, updated_at)
+        VALUES (?, ?, 0, 0, 0, 0, 100, 0, 100, 'Trusted', ?)
+        ON CONFLICT(supplier_id) DO NOTHING
+      `).run(supplierId, carrierName, now);
 
       db.prepare(`
         INSERT INTO shipments (
-          shipment_id, origin_id, dest_id, mode_id, carrier, status, progress_pct,
+          shipment_id, origin_id, dest_id, mode_id, supplier_id, carrier, status, progress_pct,
           departure_time, eta, expected_delivery, current_city, last_update,
           lat, lng, speed_kmh, heading, silent_drop, last_heartbeat, heartbeat_lost,
           is_pooled, parent_pool_id, created_at
-        ) VALUES (?, ?, ?, ?, ?, 'Dispatched', 4, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, NULL, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, 'Dispatched', 4, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, NULL, ?)
       `).run(
         newId,
         origin,
         dest,
         mode.modeId,
-        carrier || 'Dunder Fleet Express',
+        supplierId,
+        carrierName,
         nowStr,
         etaLabel,
         targetDate,
@@ -930,6 +1068,7 @@ function initDatabase(dbPath, seedConfig) {
       }
 
       syncBranchInventoryFromShipments();
+      syncSuppliersFromShipments();
       return newId;
     });
 
@@ -1123,6 +1262,7 @@ function initDatabase(dbPath, seedConfig) {
         status,
         time: nowStr
       });
+      syncSuppliersFromShipments();
     });
 
     loadIntoAppState(appState);
@@ -1183,6 +1323,7 @@ function initDatabase(dbPath, seedConfig) {
         });
         appendAudit(s.dest_id, shipmentId, 'ping', `${shipmentId} GPS heartbeat restored (${s.lat}, ${s.lng}).`, 0);
       }
+      syncSuppliersFromShipments();
     });
 
     loadIntoAppState(appState);
@@ -1335,6 +1476,7 @@ function initDatabase(dbPath, seedConfig) {
           appendAudit(s.origin, s.id, 'status_change', `${s.id} departed ${appState.nodes[s.origin].name}.`, 0);
         }
       }
+      syncSuppliersFromShipments();
     });
     loadIntoAppState(appState);
   }
@@ -1354,6 +1496,7 @@ function initDatabase(dbPath, seedConfig) {
       seedFreshDatabase(db, seedConfig);
       ensureMetaDefaults();
       syncBranchInventoryFromShipments();
+      syncSuppliersFromShipments();
     });
     loadIntoAppState(appState);
   }
@@ -1399,11 +1542,11 @@ function initDatabase(dbPath, seedConfig) {
 
     const insertShip = database.prepare(`
       INSERT INTO shipments (
-        shipment_id, origin_id, dest_id, mode_id, carrier, status, progress_pct,
+        shipment_id, origin_id, dest_id, mode_id, supplier_id, carrier, status, progress_pct,
         departure_time, eta, expected_delivery, current_city, last_update,
         lat, lng, speed_kmh, heading, silent_drop, last_heartbeat, heartbeat_lost,
         is_pooled, parent_pool_id, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const insertItem = database.prepare(`
       INSERT INTO shipment_items (shipment_id, sku_id, qty_reams, sdg_override_flag)
@@ -1421,6 +1564,7 @@ function initDatabase(dbPath, seedConfig) {
         s.origin,
         s.dest,
         s.modeId || 'medium_truck',
+        cfg.resolveSupplierId(s.carrier),
         s.carrier,
         s.status,
         Number(((s.progress || 0) * 100).toFixed(2)),
