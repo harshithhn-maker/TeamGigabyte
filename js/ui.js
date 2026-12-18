@@ -515,12 +515,42 @@
       emptyState.classList.add('hidden');
 
       const now = Date.now();
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const getAnomalyHover = (s, hbAgeSec, pct) => {
+        const etaStr = String(s.eta || '');
+        const isOverdue = Boolean(s.status !== 'Delivered' && s.expectedDelivery && s.expectedDelivery < todayStr);
+        if (s.status === 'Missing Anomaly') {
+          let title = 'Missing Telemetry Anomaly';
+          if (/Heartbeat Timeout/i.test(etaStr) || (s.heartbeatLost && !/GPS Lost/i.test(etaStr))) {
+            title = 'GPS Heartbeat Timeout (>12s)';
+          } else if (/GPS Lost/i.test(etaStr)) {
+            title = 'GPS Signal Lost (Telemetry Blackout)';
+          }
+          const detail = `No telemetry for ${hbAgeSec}s · ${pct}% route · Last fix: ${s.currentCity || nodes[s.origin]?.name || s.origin}${isOverdue ? ` · Overdue (${s.expectedDelivery})` : ''}`;
+          return { title, detail, accent: 'text-red-300', border: 'border-red-500/50' };
+        }
+        if (s.status === 'Delayed' || isOverdue) {
+          const title = isOverdue && s.status !== 'Delayed' ? 'Overdue Delivery Target' : 'Transit / Supplier Delay';
+          const detail = `${s.eta || 'Schedule lag'} · ${s.carrier}${isOverdue ? ` · Target ${s.expectedDelivery}` : ''}`;
+          return { title, detail, accent: 'text-amber-300', border: 'border-amber-500/50' };
+        }
+        if (s.silentDrop) {
+          return {
+            title: 'GPS Dead-Zone (Weak Signal)',
+            detail: `Last ping ${hbAgeSec}s ago · Watchdog countdown active`,
+            accent: 'text-amber-300',
+            border: 'border-amber-500/50'
+          };
+        }
+        return null;
+      };
       tbody.innerHTML = filtered
         .map((s) => {
           const st = DM.STATUS_STYLES[s.status] || DM.STATUS_STYLES['In Transit'];
           const pct = Math.round(s.progress * 100);
           const isDone = s.status === 'Delivered';
           const hbAgeSec = Math.max(0, Math.round((now - (s.lastHeartbeat || now)) / 1000));
+          const anomalyInfo = getAnomalyHover(s, hbAgeSec, pct);
           const hbBadge = isDone
             ? '<span class="text-green-400">Arrived</span>'
             : s.heartbeatLost
@@ -560,10 +590,23 @@
                 <div class="text-[10px] font-mono tabular-nums text-slate-500 mt-0.5">Target: ${s.expectedDelivery || '—'}</div>
               </td>
               <td class="py-3 px-3 whitespace-nowrap">
-                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${st.bg} ${st.text} ${st.border}">
-                  <span class="w-1.5 h-1.5 rounded-full" style="background-color:${st.hex};"></span>
-                  ${s.status}
-                </span>
+                ${
+                  anomalyInfo
+                    ? `<div class="dm-anomaly-wrap" tabindex="0" title="${anomalyInfo.title}: ${anomalyInfo.detail}">
+                        <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold border cursor-help ${st.bg} ${st.text} ${st.border}">
+                          <span class="w-1.5 h-1.5 rounded-full" style="background-color:${st.hex};"></span>
+                          ${s.status}
+                        </span>
+                        <div class="dm-anomaly-tip ${anomalyInfo.border}">
+                          <div class="text-[10px] font-bold uppercase tracking-wider ${anomalyInfo.accent}">${anomalyInfo.title}</div>
+                          <div class="text-[10px] text-slate-300 mt-0.5 leading-snug">${anomalyInfo.detail}</div>
+                        </div>
+                      </div>`
+                    : `<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${st.bg} ${st.text} ${st.border}">
+                        <span class="w-1.5 h-1.5 rounded-full" style="background-color:${st.hex};"></span>
+                        ${s.status}
+                      </span>`
+                }
               </td>
               <td class="py-3 pl-3 pr-4 text-right whitespace-nowrap">
                 <div class="inline-flex items-center justify-end gap-1.5">
