@@ -376,6 +376,7 @@
         deliveryDays: parseInt(document.getElementById('restockDeliveryDays').value, 10) || 2,
         safetyDays: parseInt(document.getElementById('restockSafetyDays').value, 10) || 2
       });
+      UI.flashInlineFeedback('restockSaveFeedback', '✓ Stock count saved to shipments.db');
     } catch (err) {
       UI.showToast('Restock Error', err.message, 'missing');
     }
@@ -393,6 +394,7 @@
         return;
       }
       await Telemetry.logRestockUsage(restockId, qtyUsed);
+      UI.flashInlineFeedback('usageSaveFeedback', `✓ Logged ${qtyUsed} units usage (stock preserved)`);
     } catch (err) {
       UI.showToast('Usage Error', err.message, 'missing');
     }

@@ -100,15 +100,31 @@
 
     let recommendation = 'Healthy';
     let speedUpShipmentId = null;
+    let speedUpShipmentEta = null;
     if (avgDaily > 0) {
-      if (daysUntilRunout <= deliveryDays && incomingQty > 0) {
-        recommendation = `Speed up incoming shipment (${incomingShipments[0].id})`;
-        speedUpShipmentId = incomingShipments[0].id;
+      const leadShip = incomingShipments[0];
+      if (leadShip && (daysUntilRunout <= deliveryDays || daysUntilRunout <= deliveryDays + safetyDays)) {
+        speedUpShipmentId = leadShip.id;
+        const etaDate = leadShip.expectedDelivery || '';
+        let deltaTag = '';
+        if (etaDate && runOutDate !== 'No usage logged') {
+          const diffDays = Math.round((new Date(etaDate).getTime() - new Date(runOutDate).getTime()) / 86400000);
+          if (diffDays > 0) {
+            deltaTag = `(+${diffDays}d late)`;
+          } else if (leadShip.status === 'Delayed') {
+            deltaTag = `(Delayed ${leadShip.eta || ''})`.trim();
+          } else if (leadShip.status === 'Missing Anomaly') {
+            deltaTag = '(GPS Lost)';
+          } else if (leadShip.eta) {
+            deltaTag = `(${leadShip.eta})`;
+          }
+        } else if (leadShip.eta) {
+          deltaTag = `(${leadShip.eta})`;
+        }
+        speedUpShipmentEta = etaDate ? `${etaDate}${deltaTag ? ' ' + deltaTag : ''}` : String(leadShip.eta || leadShip.status);
+        recommendation = `Speed up incoming shipment · ${leadShip.id} · ETA ${speedUpShipmentEta}`;
       } else if (suggestedOrderQty > 0) {
         recommendation = `Order ${suggestedOrderQty} units`;
-      } else if (daysUntilRunout <= deliveryDays + safetyDays && incomingQty > 0) {
-        recommendation = `Monitor / Speed up ${incomingShipments[0].id}`;
-        speedUpShipmentId = incomingShipments[0].id;
       }
     }
 
@@ -119,7 +135,8 @@
       runOutDate,
       suggestedOrderQty,
       recommendation,
-      speedUpShipmentId
+      speedUpShipmentId,
+      speedUpShipmentEta
     };
   }
 

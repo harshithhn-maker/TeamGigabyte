@@ -514,8 +514,9 @@
               ? `<span class="text-red-400 font-semibold">TIMEOUT (${hbAgeSec}s)</span>`
               : `<span class="text-blue-400">${s.lat}, ${s.lng} · ${s.speedKmh} km/h</span>`;
 
+          const isSelected = DM.AppState.selectedShipmentId === s.id;
           return `
-            <tr class="hover:bg-slate-700/40 transition">
+            <tr data-shipment-row="${s.id}" class="${isSelected ? 'bg-blue-500/10 ring-1 ring-inset ring-blue-500/40' : 'hover:bg-slate-700/40'} transition">
               <td class="py-3 px-3 font-mono tabular-nums font-bold text-white whitespace-nowrap">${s.id}</td>
               <td class="py-3 px-3 text-slate-300 whitespace-nowrap">${s.productType || 'Electronics'}</td>
               <td class="py-3 px-3 text-white font-medium whitespace-nowrap">
@@ -713,6 +714,10 @@
                   ? `<button data-order-branch="${r.branchId}" data-order-type="${r.productType}" data-order-product="${r.product}" data-order-qty="${r.suggestedOrderQty}" class="order-restock-btn px-2 py-1 rounded bg-blue-500/20 hover:bg-blue-500/35 border border-blue-500/40 text-blue-200 text-[10px] font-semibold transition">Order ${r.suggestedOrderQty}</button>`
                   : `<span class="text-[10px] text-green-400">OK</span>`;
 
+              const recHtml = isUrgent
+                ? `Speed up · <button type="button" data-inspect-ship="${r.speedUpShipmentId}" title="Inspect ${r.speedUpShipmentId} on Ledger &amp; Map" class="restock-ship-link font-mono font-bold underline decoration-dotted text-white hover:text-blue-300 transition">${r.speedUpShipmentId}</button> · ETA <span class="font-mono">${r.speedUpShipmentEta || 'Pending'}</span>`
+                : r.recommendation;
+
               return `
                 <tr class="hover:bg-slate-700/30 transition">
                   <td class="py-2 px-3 text-slate-200 whitespace-nowrap">${branchName}</td>
@@ -727,7 +732,7 @@
                   <td class="py-2 px-3 font-mono tabular-nums whitespace-nowrap ${daysLeftClass}">${daysLeftDisplay}</td>
                   <td class="py-2 px-3 font-mono tabular-nums ${r.daysUntilRunout !== null && r.daysUntilRunout <= r.deliveryDays ? 'text-red-400 font-semibold' : 'text-slate-300'}">${r.runOutDate}</td>
                   <td class="py-2 px-3 whitespace-nowrap">
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold border ${recClass}">${r.recommendation}</span>
+                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${recClass}">${recHtml}</span>
                   </td>
                   <td class="py-2 px-3 text-right whitespace-nowrap">${actionBtn}</td>
                 </tr>
@@ -757,6 +762,25 @@
               product: btn.dataset.orderProduct,
               qty: Number(btn.dataset.orderQty)
             });
+          }
+        });
+      });
+
+      tbody.querySelectorAll('.restock-ship-link').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const shipId = btn.dataset.inspectShip;
+          if (!shipId) return;
+          if (this.activeCheckpointView !== 'all' && this.activeCheckpointView !== 'cp1') {
+            this.setCheckpointView('all');
+          }
+          DM.AppState.filter = 'All';
+          this.renderFilterBar();
+          this.openTrackingDrawer(shipId);
+          this.renderTable();
+          const row = document.querySelector(`#shipmentTableBody [data-shipment-row="${shipId}"]`);
+          if (row && typeof row.scrollIntoView === 'function') {
+            row.scrollIntoView({ behavior: 'smooth', block: 'center' });
           }
         });
       });
@@ -1238,6 +1262,17 @@
       if ((normalized === 'all' || normalized === 'cp1') && DM.Map && typeof DM.Map.invalidateSize === 'function') {
         DM.Map.invalidateSize();
       }
+    },
+
+    flashInlineFeedback(elId, message) {
+      const el = document.getElementById(elId);
+      if (!el) return;
+      el.textContent = `${message} (${DM.formatTime()})`;
+      el.classList.remove('hidden');
+      clearTimeout(el._hideTimer);
+      el._hideTimer = setTimeout(() => {
+        el.classList.add('hidden');
+      }, 3200);
     },
 
     renderCp4Preview() {
